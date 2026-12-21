@@ -16,7 +16,7 @@ In scope:
 - Keeping the console awake while a download or a file job runs.
 - Extraction of zip, rar (4 and 5), 7z, tar, tar.gz and tar.xz archives, with a password and in parts. It is always started by the user, never on its own.
 - A page on port 8130, also reachable from a Media tab tile, usable from a phone, a PC or the PS5 browser.
-- Page and notifications in English, Portuguese, Spanish, French, German, Russian and Japanese, following the console's language (English for any other). The page can also be switched by hand.
+- Page and notifications in English, Portuguese, Spanish, French, German, Russian, Japanese and Simplified Chinese, following the console's language (English for any other). The page can also be switched by hand.
 
 Out of scope:
 - Torrents, Mega, and signing in to sites. A link that needs the browser's cookies is taken with them, pasted by the user.
@@ -58,7 +58,7 @@ Shared state goes through small mutex-guarded structs. No thread holds a lock wh
 
 ### HTTP client
 
-`http.c` hides which library does the work behind a small interface: open a request with a URL and headers, read the status and headers, read the body, close. The PS5 build uses the system's `libSceHttp` with `libSceSsl` for HTTPS, so no TLS library is vendored. The host build uses plain sockets and only speaks HTTP, which is enough for tests against a local server.
+`http.c` exposes a common HTTP request, body-reading and cancellation interface. Verified HTTPS on PS5 uses the bundled Mbed TLS library, the embedded Mozilla roots, and hostname verification. It opens one socket per worker and requests the larger receive buffer before connecting. Plain HTTP and the existing explicitly unverified web download mode still use the system HTTP client. The normal host build uses plain HTTP for loopback tests. A host build with `PSDM_TEST_TLS` can exercise the verified HTTPS path as well.
 
 What the step 0 spike found on the console (13.60, 1 Dec):
 
@@ -224,10 +224,12 @@ HTTP on port 8130 (`web.c`). Bodies are JSON. `/api/` answers only the page itse
 | `GET /ping.gif` | A 1×1 GIF, for the start page's image check |
 | `GET /art/<theme>.jpg?b=<build>`, `GET /art/cartucho.png?b=<build>` | One theme's art, from `web/art/`, sent with `max-age` of a year: the build in the address makes a new build fetch it again. Each ask is logged. As data URIs in the page's CSS they never showed on the PS5 (18 Dec) |
 | `GET /start`, `GET /ps5dm.appcache` | The tile's start page and its AppCache manifest, sent without `no-store` |
-| `GET /api/state` | Version, build, firmware, console language, uptime, downloads (id, name, folder, size, done, speed, connections, state, error), settings (with `torbox`: whether a key is saved), running file job, `catch`: null or `{state, download, left, error, host, files}`, and `torbox`: the magnet links waiting (`id`, `name`, `state` `adding`, `waiting`, `choose` or `failed`, `progress`, `size`, `error`, and `files` while it asks) |
-| `POST /api/downloads` | `{url, dir, name?, connections?, insecure?, cookie?, auth?, referer?, agent?}` (`insecure` defaults to true). Returns the new id. `400` when the URL is not http/https or the folder is outside the roots. |
+| `GET /api/state` | Version, build, firmware, console language, uptime, downloads (id, name, folder, size, done, speed, connections, state, error, checking, source), settings (with `torbox`: whether a key is saved), running file job, `catch`: null or `{state, download, left, error, host, files}`, and `torbox`: the magnet links waiting (`id`, `name`, `state` `adding`, `waiting`, `choose` or `failed`, `progress`, `size`, `error`, and `files` while it asks) |
+| `POST /api/downloads` | `{url, dir, source?, name?, connections?, insecure?, cookie?, auth?, referer?, agent?}`. `source` is `link` (default), `baidu`, `quark` or `relay`. Generic links accept custom headers and default to `insecure: true`. Provider links use fixed headers and verified HTTPS. Relay URLs are temporary private-LAN file tickets. |
+| `POST /api/baidu/start`, `/status`, `/close` | Start, poll or discard the PS5's Baidu QR session. Start returns a random browser session ID. All subsequent requests use it in the JSON body. The Open Platform device flow accepts `{account:true,key,secret}` on a loopback connection. Provider credentials stay in memory on the PS5. |
+| `POST /api/baidu/list`, `/add` | List a Baidu share through the web service or queue a file from the current page. List accepts `url`, optional `code`, folder `id` or `page`. The share access cookie is scoped to the current share and used for metadata requests to Baidu Netdisk. Add accepts file `id`, `dir` and `connections`. The worker queues account-free file links only after verifying the first byte and total range length. |
 | `POST /api/downloads/<id>/pause`, `/resume`, `/retry` | Change a download's state |
-| `POST /api/downloads/<id>/url` | `{url, cookie?, auth?, referer?, agent?}`: a new link for a paused or failed download. It resumes only if the size (and ETag or Last-Modified, when sent) match the part file. |
+| `POST /api/downloads/<id>/url` | `{url, cookie?, auth?, referer?, agent?}`: a new link for a paused or failed download. The stored source policy applies. Every retained byte is compared before resuming, and a failed comparison keeps the partial. |
 | `DELETE /api/downloads/<id>` | Cancel: stops it if running, deletes its part file and state, and removes it from the list. A finished download only leaves the list; its file stays. |
 | `GET /api/saved` | The saved links, newest first: `id`, `url`, `note`, `added`, `downloaded` (0 until it was) |
 | `POST /api/saved` | `{url, note}`. Returns the new id. `400` for a link that is not http, https or magnet, or a full list. |

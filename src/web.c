@@ -1,4 +1,5 @@
 #include "web.h"
+#include "baidu.h"
 #include "catch.h"
 #include "dl.h"
 #include "exhistory.h"
@@ -333,7 +334,7 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
 {
     /* static: one request at a time, and a link can be long */
     static char url[HTTP_URL_MAX];
-    char err[192] = "", dir[FS_PATH_MAX], name[256];
+    char err[192] = "", dir[FS_PATH_MAX], name[256], source[16];
     const http_opts_t *opts;
     if (!rest[0]) {
         if (strcmp(method, "POST") != 0) {
@@ -345,8 +346,16 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
             return;
         }
         json_str(body, "name", name, sizeof(name));
-        int id = !read_opts(body, &opts, err, sizeof(err)) ? 0 :
-                 dl_add(url, dir, name, (int)json_num(body, "connections", 0), json_bool(body, "insecure", 1), opts, err, sizeof(err));
+        json_str(body, "source", source, sizeof(source));
+        int mode = http_source_parse(source);
+        int id = 0, conns = (int)json_num(body, "connections", 0);
+        if (mode < 0) snprintf(err, sizeof(err), "unknown download source");
+        else if (read_opts(body, &opts, err, sizeof(err))) {
+            if (mode == HTTP_WEB) id = dl_add(url, dir, name, conns, json_bool(body, "insecure", 1), opts, err, sizeof(err));
+            else if (opts && (opts->cookie[0] || opts->auth[0]))
+                snprintf(err, sizeof(err), "do not send account credentials to the download manager");
+            else id = dl_add_cloud((http_source_t)mode, url, dir, name, conns, -1, err, sizeof(err));
+        }
         if (!id) {
             jb_t b;
             jb_init(&b);
@@ -574,7 +583,7 @@ static int from_our_page(const char *head)
     return strcasecmp(origin, ours) == 0;
 }
 
-static void handle(int fd)
+static void handle(int fd, int local)
 {
     static char head[HEAD_MAX];
     char *body = NULL;
@@ -618,6 +627,13 @@ static void handle(int fd)
         send_state(fd, head);
     } else if (!strcmp(target, "/api/log")) {
         send_log(fd, query);
+    } else if (!strncmp(target, "/api/baidu/", 11) && !strcmp(method, "POST")) {
+        jb_t b;
+        char err[192] = "";
+        jb_init(&b);
+        if (baidu_handle(target + 11, body, local, &b, err, sizeof(err))) respond_json(fd, 200, &b);
+        else respond_result(fd, 0, err);
+        jb_free(&b);
     } else if (!strncmp(target, "/api/downloads", 14) && (target[14] == 0 || target[14] == '/')) {
         api_downloads(fd, method, target[14] ? target + 15 : "", body);
     } else if (!strcmp(target, "/api/history")) {
@@ -713,7 +729,9 @@ static void *server(void *arg)
         struct pollfd p = { g_web.fd, POLLIN, 0 };
         int r = poll(&p, 1, 500);
         if (r == 0) continue;
-        int c = r > 0 ? accept(g_web.fd, NULL, NULL) : -1;
+        struct sockaddr_in peer = { 0 };
+        socklen_t peer_size = sizeof(peer);
+        int c = r > 0 ? accept(g_web.fd, (struct sockaddr *)&peer, &peer_size) : -1;
         if (c < 0) {
             if (errno == EINTR || errno == EAGAIN) continue;
             /* Rest mode closes the payload's sockets: OmniPad's dashboard stayed refused after the
@@ -728,7 +746,7 @@ static void *server(void *arg)
             if (g_web.fd >= 0) log_line("web: listening again on port %d", g_web.port);
             continue;
         }
-        handle(c);
+        handle(c, peer.sin_family == AF_INET && ntohl(peer.sin_addr.s_addr) == INADDR_LOOPBACK);
         close(c);
     }
     return NULL;

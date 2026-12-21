@@ -19,6 +19,10 @@ void dl_stop(void);
 int dl_add(const char *url, const char *dir, const char *name, int conns, int insecure, const http_opts_t *opts, char *err,
            size_t errn);
 
+/* Queues a provider file URL with fixed headers and certificate policy. Pass -1 for unknown size. */
+int dl_add_cloud(http_source_t source, const char *url, const char *dir, const char *name, int conns,
+                 long long listed_size, char *err, size_t errn);
+
 /* Pauses a running or queued download. Returns 1 on success. */
 int dl_pause(int id);
 

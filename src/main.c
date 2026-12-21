@@ -1,4 +1,5 @@
 #include "catch.h"
+#include "baidu.h"
 #include "dl.h"
 #include "exhistory.h"
 #include "fs.h"
@@ -281,6 +282,7 @@ int main(void)
     log_line("main: shutting down");
     upd_stop();
     catch_stop();
+    baidu_stop();
     tb_stop();
     dl_stop();
     fs_stop();

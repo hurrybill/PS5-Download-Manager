@@ -10,9 +10,26 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+
+#if defined(__PROSPERO__) || defined(PSDM_TEST_TLS)
+#define PSDM_VERIFIED_TLS
+#include "certs_pem.h"
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#endif
 
 #define MAX_HOPS    10
 #define USER_AGENT  "PS5-Download-Manager"
+/* Baidu file tickets can bind the range requests to the issuing agent. */
+#define BAIDU_AGENT "netdisk"
 #define HDR_MAX     (64 * 1024)
 
 /* ---------------------------------------------------------------- parsing (both builds) */
@@ -135,6 +152,87 @@ static void pct_decode(const char *in, size_t len, char *out, size_t n)
         }
     }
     if (n) out[o] = 0;
+}
+
+static const char *const source_names[] = { "link", "baidu", "quark", "relay" };
+static int plain_text(const char *s);
+
+int http_source_parse(const char *name)
+{
+    if (!name[0]) return HTTP_WEB;
+    for (size_t i = 0; i < sizeof(source_names) / sizeof(*source_names); ++i)
+        if (!strcmp(name, source_names[i])) return (int)i;
+    return -1;
+}
+
+const char *http_source_name(http_source_t source)
+{
+    return source_names[source];
+}
+
+static int host_in(const char *host, size_t n, const char *domain)
+{
+    size_t len = strlen(domain);
+    return n >= len && (n == len || host[n - len - 1] == '.') && !strncasecmp(host + n - len, domain, len);
+}
+
+static int account_query(const char *url)
+{
+    const char *query = strchr(url, '?');
+    while (query && *++query) {
+        size_t len = strcspn(query, "=&");
+        char key[32];
+        pct_decode(query, len, key, sizeof(key));
+        if (!strcasecmp(key, "access_token") || !strcasecmp(key, "refresh_token") ||
+            !strcasecmp(key, "bduss") || !strcasecmp(key, "stoken")) return 1;
+        query = strchr(query, '&');
+    }
+    return 0;
+}
+
+int http_cloud_opts(http_source_t source, const char *url, http_opts_t *out)
+{
+    if (!url || strlen(url) >= HTTP_URL_MAX || !plain_text(url) || strpbrk(url, " #\\") || account_query(url)) return 0;
+    const char *host = url + 8;
+    if (source == HTTP_CLOUD_RELAY) {
+        /* File bridges are opt-in, scoped to a private IPv4 address and a file-specific ticket. */
+        if (strncmp(url, "http://", 7)) return 0;
+        host = url + 7;
+        unsigned a, b, c, d, port;
+        int path = 0;
+        if (sscanf(host, "%3u.%3u.%3u.%3u:%5u%n", &a, &b, &c, &d, &port, &path) != 5 ||
+            strspn(host, "0123456789.:") != (size_t)path ||
+            a == 0 || b > 255 || c > 255 || d > 255 || port == 0 || port > 65535 ||
+            !(a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)) ||
+            strncmp(host + path, "/file?ticket=", 13) ||
+            strlen(host + path + 13) != 64 || strspn(host + path + 13, "0123456789abcdef") != 64) return 0;
+    } else {
+        if (strncmp(url, "https://", 8)) return 0;
+        size_t n = strcspn(host, "/?");
+        if (!n || strspn(host, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-") != n ||
+            host[n] != '/' || !host[n + 1] || host[n + 1] == '?') return 0;
+        const char *path = host + n;
+        if (source == HTTP_BAIDU) {
+            if ((!host_in(host, n, "baidu.com") && !host_in(host, n, "baidupcs.com")) ||
+                (n == sizeof("pan.baidu.com") - 1 && host_in(host, n, "pan.baidu.com") &&
+                 strncmp(path, "/rest/", 6))) return 0;
+        } else if (source == HTTP_QUARK) {
+            if (!host_in(host, n, "quark.cn")) return 0;
+            if (n == sizeof("pan.quark.cn") - 1 && host_in(host, n, "pan.quark.cn")) {
+                size_t top = strcspn(path + 1, "/?");
+                if ((top == 1 && !strncasecmp(path + 1, "s", top)) ||
+                    (top == 4 && !strncasecmp(path + 1, "list", top)) ||
+                    (top == 5 && !strncasecmp(path + 1, "drive", top))) return 0;
+            }
+        } else return 0;
+    }
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        out->source = source;
+        if (source == HTTP_BAIDU) snprintf(out->agent, sizeof(out->agent), BAIDU_AGENT);
+        if (source == HTTP_QUARK) snprintf(out->referer, sizeof(out->referer), "https://pan.quark.cn/");
+    }
+    return 1;
 }
 
 int http_disposition_name(const char *value, char *out, size_t n)
@@ -267,6 +365,7 @@ static void read_info(const char *hdrs, size_t len, http_info_t *info)
         long long s, e, t;
         if (http_content_range(v, &s, &e, &t)) {
             info->range_start = s;
+            info->range_end = e;
             info->range_total = t;
         }
     }
@@ -279,9 +378,64 @@ static void read_info(const char *hdrs, size_t len, http_info_t *info)
 
 /* ---------------------------------------------------------------- PS5: libSceHttp */
 
+struct http_conn {
+    int status;
+    const char *hdrs;
+    size_t hdr_len;
+    int fd;
+    char *buf;
+    size_t body_off, body_len;
+    long long remaining;
+    long long chunk_left;
+    int chunked, chunk_end;
+#ifdef PSDM_VERIFIED_TLS
+    mbedtls_ssl_context *tls;
+#endif
 #ifdef __PROSPERO__
+    int tmpl, conn, req;
+#endif
+};
 
-#include "certs_pem.h"  /* generated from certs/mozilla-roots.pem by tools/embed_web.py */
+static void conn_free(http_conn_t *c);
+
+#ifdef PSDM_VERIFIED_TLS
+static mbedtls_x509_crt trusted_roots;
+static mbedtls_ssl_config tls_config;
+static int root_count = -1;
+
+static int tls_random(void *unused, unsigned char *out, size_t count)
+{
+    (void)unused;
+    arc4random_buf(out, count);
+    return 0;
+}
+
+static int init_verified_tls(void)
+{
+    mbedtls_x509_crt_init(&trusted_roots);
+    mbedtls_ssl_config_init(&tls_config);
+    int r = mbedtls_x509_crt_parse(&trusted_roots, (const unsigned char *)CERTS_PEM, CERTS_PEM_LEN + 1);
+    if (r < 0 || !trusted_roots.raw.p) {
+        log_line("http: Mozilla CA bundle unavailable to Mbed TLS (%d)", r);
+        return 0;
+    }
+    r = mbedtls_ssl_config_defaults(&tls_config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT);
+    if (r < 0) {
+        log_line("http: verified TLS configuration failed (%d)", r);
+        return 0;
+    }
+    mbedtls_ssl_conf_authmode(&tls_config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&tls_config, &trusted_roots, NULL);
+    mbedtls_ssl_conf_rng(&tls_config, tls_random, NULL);
+    root_count = 0;
+    for (const mbedtls_x509_crt *p = &trusted_roots; p && p->raw.p; p = p->next) root_count++;
+    log_line("http: %d Mozilla roots ready for verified HTTPS", root_count);
+    return 1;
+}
+#endif
+
+#ifdef __PROSPERO__
 
 int sceNetInit(void);
 int sceNetPoolCreate(const char *name, int size, int flags);
@@ -309,18 +463,6 @@ int sceHttpSetResponseHeaderMaxSize(int id, size_t size);
 int sceHttpsGetSslError(int req, int *err, uint32_t *detail);
 typedef int (*https_cb_t)(int ssl_ctx, unsigned int verify_err, void *const certs[], int cert_num, void *arg);
 int sceHttpsSetSslCallback(int id, https_cb_t cb, void *arg);
-typedef struct {
-    const char *ptr;
-    size_t size;
-} ssl_data_t;
-int sceHttpsLoadCert(int http_ctx, int ca_num, const ssl_data_t **ca_list, const ssl_data_t *cert,
-                     const ssl_data_t *key);
-typedef struct {
-    void **certs;
-    int num;
-    char pad[32];
-} ca_list_t;
-int sceHttpsGetCaList(int http_ctx, ca_list_t *list);
 /* Three size_t and an int in the PS4 SDK; padded in case the PS5 struct grew */
 typedef struct {
     size_t pool_size, max_inuse, cur_inuse;
@@ -329,12 +471,9 @@ typedef struct {
 } pool_stats_t;
 int sceHttpGetMemoryPoolStats(int http_ctx, pool_stats_t *st);
 int sceSslGetMemoryPoolStats(int ssl_ctx, pool_stats_t *st);
-int sceHttpsFreeCaList(int http_ctx, ca_list_t *list);
 
 /* Never sceHttpsDisableOption: on the console it does not return and takes the process with it
  * (PS5 13.60, spike, 1 Dec). Skipping verification is an SSL callback that accepts. */
-
-#include <sys/socket.h>
 
 #define HTTP_VER_1_1      2
 #define HEADER_OVERWRITE  0
@@ -343,18 +482,8 @@ int sceHttpsFreeCaList(int http_ctx, ca_list_t *list);
 #define SSL_POOL   (16 * 1024 * 1024)
 #define HTTP_POOL  (8 * 1024 * 1024)
 
-struct http_conn {
-    int tmpl, conn, req;
-    int status;
-    const char *hdrs;
-    size_t hdr_len;
-};
-
 static int g_http_ctx = -1;
 static int g_ssl_ctx = -1;
-static int g_roots = -1;
-static int g_roots_der_tried;
-static pthread_mutex_t g_roots_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* The receive buffer each connection asks for. The PS5 gives 64 KB, which held a connection near
  * 1 MB/s from a far server (PS5 13.60, 1 Dec), and grants at most 512 KB (ps5-patchdl
@@ -405,117 +534,6 @@ static int accept_any(int ssl_ctx, unsigned int verify_err, void *const certs[],
     return 0;
 }
 
-/* The certificates of the embedded PEM bundle, as PEM blocks or decoded to DER */
-typedef struct {
-    ssl_data_t *items;
-    const ssl_data_t **ptrs;
-    char *pool;
-    int count;
-} cert_set_t;
-
-static int b64(char c)
-{
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-}
-
-static int cert_set_build(cert_set_t *s, int der)
-{
-    static const char begin[] = "-----BEGIN CERTIFICATE-----", end_mark[] = "-----END CERTIFICATE-----";
-    const char *p = CERTS_PEM;
-    int count = 0;
-    for (const char *q = p; (q = strstr(q, begin)) != NULL; q++) count++;
-    memset(s, 0, sizeof(*s));
-    s->items = calloc((size_t)count, sizeof(*s->items));
-    s->ptrs = calloc((size_t)count, sizeof(*s->ptrs));
-    s->pool = malloc(CERTS_PEM_LEN + (size_t)count + 1);
-    if (!s->items || !s->ptrs || !s->pool) return 0;
-    char *o = s->pool;
-    for (const char *b; (b = strstr(p, begin)) != NULL && s->count < count;) {
-        const char *e = strstr(b, end_mark);
-        if (!e) break;
-        e += sizeof(end_mark) - 1;
-        ssl_data_t *it = &s->items[s->count];
-        it->ptr = o;
-        if (!der) {
-            memcpy(o, b, (size_t)(e - b));
-            o += e - b;
-            *o++ = '\n';
-            it->size = (size_t)(o - it->ptr);
-            *o++ = 0;
-        } else {
-            unsigned acc = 0;
-            int bits = 0;
-            for (const char *c = b + sizeof(begin) - 1; c < e - (sizeof(end_mark) - 1); c++) {
-                int v = b64(*c);
-                if (v < 0) continue;
-                acc = (acc << 6) | (unsigned)v;
-                bits += 6;
-                if (bits >= 8) {
-                    bits -= 8;
-                    *o++ = (char)((acc >> bits) & 0xFF);
-                }
-            }
-            it->size = (size_t)(o - it->ptr);
-        }
-        s->ptrs[s->count] = it;
-        s->count++;
-        p = e;
-    }
-    return s->count > 0;
-}
-
-static void cert_set_free(cert_set_t *s)
-{
-    free(s->items);
-    free(s->ptrs);
-    free(s->pool);
-}
-
-static int ca_list_count(void)
-{
-    ca_list_t list;
-    memset(&list, 0, sizeof(list));
-    if (sceHttpsGetCaList(g_http_ctx, &list) != 0) return -1;
-    int n = list.num;
-    sceHttpsFreeCaList(g_http_ctx, &list);
-    return n;
-}
-
-/* Loads the roots as PEM or DER: all at once, or one by one when that is refused. Returns how many. */
-static int load_roots(int der)
-{
-    cert_set_t s;
-    const char *fmt = der ? "DER" : "PEM";
-    if (!cert_set_build(&s, der)) {
-        log_line("http: could not prepare the %s roots", fmt);
-        cert_set_free(&s);
-        return 0;
-    }
-    int r = sceHttpsLoadCert(g_http_ctx, s.count, s.ptrs, NULL, NULL);
-    int loaded = 0;
-    if (r == 0) {
-        loaded = s.count;
-        log_line("http: %d roots loaded as %s in one call", s.count, fmt);
-    } else {
-        int first_err = 0;
-        for (int i = 0; i < s.count; i++) {
-            int ri = sceHttpsLoadCert(g_http_ctx, 1, &s.ptrs[i], NULL, NULL);
-            if (ri == 0) loaded++;
-            else if (!first_err) first_err = ri;
-        }
-        log_line("http: loading the %d %s roots in one call failed (0x%08x); one by one: %d loaded, first error 0x%08x",
-                 s.count, fmt, (unsigned)r, loaded, (unsigned)first_err);
-    }
-    log_line("http: the library now lists %d CA certificate(s)", ca_list_count());
-    cert_set_free(&s);
-    return loaded;
-}
-
 int http_init(void)
 {
     int r = sceNetInit();
@@ -539,19 +557,9 @@ int http_init(void)
         log_line("http: sceHttpInit failed 0x%08x", (unsigned)g_http_ctx);
         return 0;
     }
-    log_line("http: library ready (context %d); system CA list: %d", g_http_ctx, ca_list_count());
-    int n = load_roots(0);
-    if (n == 0) {
-        n = load_roots(1);
-        g_roots_der_tried = 1;
-    }
-    g_roots = n > 0 ? n : -1;
+    log_line("http: native HTTP library ready (context %d)", g_http_ctx);
+    init_verified_tls();
     return 1;
-}
-
-int http_roots_loaded(void)
-{
-    return g_roots;
 }
 
 void http_log_pools(void)
@@ -565,16 +573,8 @@ void http_log_pools(void)
              s.max_inuse / 1024, s.pool_size / 1024);
 }
 
-static void conn_free(http_conn_t *c)
-{
-    if (c->req >= 0) sceHttpDeleteRequest(c->req);
-    if (c->conn >= 0) sceHttpDeleteConnection(c->conn);
-    if (c->tmpl >= 0) sceHttpDeleteTemplate(c->tmpl);
-    free(c);
-}
-
 /* One request, no redirects. NULL when there was no answer (info->error says why). */
-static http_conn_t *open_once(const char *url, const char *range, int insecure, const sent_t *h, http_info_t *info)
+static http_conn_t *native_open(const char *url, const char *range, int insecure, const sent_t *h, http_info_t *info)
 {
     http_conn_t *c = calloc(1, sizeof(*c));
     char host[256];
@@ -584,6 +584,7 @@ static http_conn_t *open_once(const char *url, const char *range, int insecure, 
         return NULL;
     }
     url_host(url, host, sizeof(host));
+    c->fd = -1;
     c->conn = c->req = -1;
     c->tmpl = sceHttpCreateTemplate(g_http_ctx, h->agent, HTTP_VER_1_1, 0);
     if (c->tmpl < 0) {
@@ -651,71 +652,45 @@ static http_conn_t *open_once(const char *url, const char *range, int insecure, 
     return c;
 }
 
-int http_read(http_conn_t *c, void *buf, size_t n)
-{
-    int r = sceHttpReadData(c->req, buf, n);
-    return r < 0 ? -1 : r;
-}
-
-void http_abort(http_conn_t *c)
-{
-    if (c && c->req >= 0) sceHttpAbortRequest(c->req);
-}
-
-void http_close(http_conn_t *c)
-{
-    if (c) conn_free(c);
-}
-
-/* A certificate failure with PEM roots loaded: the DER form is loaded once and the request retried */
-static int retry_with_der(void)
-{
-    int again = 0;
-    pthread_mutex_lock(&g_roots_lock);
-    if (!g_roots_der_tried) {
-        g_roots_der_tried = 1;
-        log_line("http: a certificate was not trusted with the PEM roots; loading them as DER too");
-        int n = load_roots(1);
-        if (n > 0 && g_roots < 0) g_roots = n;
-        again = n > 0;
-    }
-    pthread_mutex_unlock(&g_roots_lock);
-    return again;
-}
-
-#else /* ---------------------------------------------------------------- host: plain sockets, HTTP only */
-
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-
-struct http_conn {
-    int fd;
-    int status;
-    char *buf;           /* headers, then the body bytes read with them */
-    size_t hdr_len;      /* header block length in buf */
-    const char *hdrs;
-    size_t body_off, body_len;
-    long long remaining; /* body bytes still to read, -1 until the server closes */
-};
-
+#else
 int http_init(void)
 {
+#ifdef PSDM_VERIFIED_TLS
+    return init_verified_tls();
+#else
     return 1;
-}
-
-int http_roots_loaded(void)
-{
-    return 0;
+#endif
 }
 
 void http_log_pools(void)
 {
 }
+#endif
+
+int http_roots_loaded(void)
+{
+#ifdef PSDM_VERIFIED_TLS
+    return root_count;
+#else
+    return 0;
+#endif
+}
 
 static void conn_free(http_conn_t *c)
 {
+#ifdef __PROSPERO__
+    if (c->fd < 0) {
+        if (c->req >= 0) sceHttpDeleteRequest(c->req);
+        if (c->conn >= 0) sceHttpDeleteConnection(c->conn);
+        if (c->tmpl >= 0) sceHttpDeleteTemplate(c->tmpl);
+    }
+#endif
+#ifdef PSDM_VERIFIED_TLS
+    if (c->tls) {
+        mbedtls_ssl_free(c->tls);
+        free(c->tls);
+    }
+#endif
     if (c->fd >= 0) close(c->fd);
     free(c->buf);
     free(c);
@@ -723,16 +698,253 @@ static void conn_free(http_conn_t *c)
 
 #define REQ_MAX  (HTTP_URL_MAX + sizeof(http_opts_t) + 512)
 
-static http_conn_t *open_once(const char *url, const char *range, int insecure, const sent_t *sent, http_info_t *info)
+static ssize_t socket_recv(int fd, void *data, size_t n)
 {
-    char host[256], port[8] = "80";
-    (void)insecure;
-    if (strncmp(url, "http://", 7) != 0) {
+    ssize_t r;
+    do { r = recv(fd, data, n, 0); } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+static ssize_t socket_send(int fd, const void *data, size_t n)
+{
+    ssize_t r;
+    do { r = send(fd, data, n, 0); } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+#ifdef PSDM_BAIDU_ROUTER_DNS
+static unsigned dns_number(const unsigned char *p)
+{
+    return ((unsigned)p[0] << 8) | p[1];
+}
+
+static size_t dns_name_end(const unsigned char *message, size_t size, size_t at)
+{
+    while (at < size) {
+        unsigned k = message[at++];
+        if (!k) return at;
+        if ((k & 0xc0) == 0xc0)
+            return at < size && (((k & 0x3f) << 8) | message[at]) < size ? at + 1 : 0;
+        if (k > 63 || k > size - at) break;
+        at += k;
+    }
+    return 0;
+}
+
+static int public_dns_address(const unsigned char *ip)
+{
+    unsigned a = ip[0], b = ip[1];
+    return a && a < 224 && a != 10 && a != 127 && !(a == 100 && b >= 64 && b <= 127) &&
+           !(a == 169 && b == 254) && !(a == 172 && b >= 16 && b <= 31) &&
+           !(a == 192 && (b == 0 || b == 168)) && !(a == 198 && (b == 18 || b == 19));
+}
+
+/* Ask the configured local router only when the normal resolver returns a known
+ * fake IP for Baidu login. TLS still verifies the original hostname. */
+static int baidu_router_address(const char *host, struct sockaddr_in *peer)
+{
+    unsigned char query[64] = { 0, 0, 1, 0, 0, 1 };
+    size_t request_size = 12;
+    for (const char *label = host; *label;) {
+        size_t len = strcspn(label, ".");
+        if (!len || len > 63 || len + request_size + 6 > sizeof(query)) return 0;
+        query[request_size++] = (unsigned char)len;
+        memcpy(query + request_size, label, len);
+        request_size += len;
+        label += len + (label[len] == '.');
+    }
+    query[request_size + 2] = 1;
+    query[request_size + 4] = 1;
+    request_size += 5;
+    arc4random_buf(query, 2);
+    struct sockaddr_in router = { .sin_family = AF_INET, .sin_port = htons(53) };
+    if (inet_pton(AF_INET, PSDM_BAIDU_ROUTER_DNS, &router.sin_addr) != 1) return 0;
+    const unsigned char *router_ip = (const unsigned char *)&router.sin_addr;
+    if (!(router_ip[0] == 10 || (router_ip[0] == 172 && router_ip[1] >= 16 && router_ip[1] <= 31) ||
+          (router_ip[0] == 192 && router_ip[1] == 168))) return 0;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return 0;
+    struct timeval timeout = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    unsigned char message[512];
+    ssize_t n = -1;
+    if (connect(fd, (const struct sockaddr *)&router, sizeof(router)) == 0 &&
+        send(fd, query, request_size, 0) == (ssize_t)request_size) n = recv(fd, message, sizeof(message), 0);
+    close(fd);
+    if (n < (ssize_t)request_size || memcmp(query, message, 2) || (message[2] & 0xfa) != 0x80 ||
+        (message[3] & 15) || dns_number(message + 4) != 1 ||
+        memcmp(query + 12, message + 12, request_size - 12)) return 0;
+    size_t at = request_size, size = (size_t)n;
+    for (unsigned i = 0; i < dns_number(message + 6); ++i) {
+        at = dns_name_end(message, size, at);
+        if (!at || size - at < 10) break;
+        unsigned type = dns_number(message + at), klass = dns_number(message + at + 2);
+        unsigned length = dns_number(message + at + 8);
+        at += 10;
+        if (length > size - at) break;
+        if (type == 1 && klass == 1 && length == 4 && public_dns_address(message + at)) {
+            memcpy(&peer->sin_addr, message + at, 4);
+            return 1;
+        }
+        at += length;
+    }
+    return 0;
+}
+
+static void baidu_check_fake_ip(const char *host, struct addrinfo *addresses)
+{
+    if ((strcmp(host, "passport.baidu.com") && strcmp(host, "openapi.baidu.com") &&
+         strcmp(host, "pan.baidu.com") && strcmp(host, "d.pcs.baidu.com")) ||
+        !addresses || addresses->ai_family != AF_INET) return;
+    struct sockaddr_in *peer = (struct sockaddr_in *)addresses->ai_addr;
+    const unsigned char *ip = (const unsigned char *)&peer->sin_addr;
+    if (ip[0] == 198 && (ip[1] == 18 || ip[1] == 19)) {
+        if (baidu_router_address(host, peer)) log_line("http: %s recovered a public address from the local router", host);
+        else log_line("http: %s local-router lookup failed", host);
+    }
+}
+#endif
+
+static int open_socket(const char *host, const char *port, http_info_t *info)
+{
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *addresses = NULL;
+    if (getaddrinfo(host, port, &hints, &addresses) != 0 || !addresses) {
+        snprintf(info->error, sizeof(info->error), "%s: name not found", host);
+        return -1;
+    }
+#ifdef PSDM_BAIDU_ROUTER_DNS
+    baidu_check_fake_ip(host, addresses);
+#endif
+    int fd = -1;
+    for (const struct addrinfo *ai = addresses; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        int flags = fcntl(fd, F_GETFL, 0);
+        int window = 512 * 1024;
+        struct timeval timeout = { 20, 0 };
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &window, sizeof(window));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+#ifdef SO_NOSIGPIPE
+        int no_signal = 1;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_signal, sizeof(no_signal));
+#endif
+        int connected = 0;
+        if (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0) {
+            int r = connect(fd, ai->ai_addr, ai->ai_addrlen);
+            if (r == 0) connected = 1;
+            else if (errno == EINPROGRESS) {
+                struct pollfd ready = { .fd = fd, .events = POLLOUT };
+                int error = 0;
+                socklen_t error_size = sizeof(error);
+                connected = poll(&ready, 1, 15000) > 0 &&
+                    getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_size) == 0 && error == 0;
+            }
+        }
+        if (connected && fcntl(fd, F_SETFL, flags) == 0) {
+            if (!strcmp(host, "passport.baidu.com")) {
+                char address[INET_ADDRSTRLEN];
+                const struct sockaddr_in *peer = (const struct sockaddr_in *)ai->ai_addr;
+                if (inet_ntop(AF_INET, &peer->sin_addr, address, sizeof(address)))
+                    log_line("http: baidu passport connected to %s", address);
+            }
+            break;
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(addresses);
+    if (fd < 0) snprintf(info->error, sizeof(info->error), "%s: no connection", host);
+    return fd;
+}
+
+#ifdef PSDM_VERIFIED_TLS
+static int tls_send(void *io, const unsigned char *data, size_t n)
+{
+    ssize_t r = socket_send(*(const int *)io, data, n);
+    return r >= 0 ? (int)r : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+
+static int tls_recv(void *io, unsigned char *data, size_t n)
+{
+    ssize_t r = socket_recv(*(const int *)io, data, n);
+    if (r >= 0) return (int)r;
+    return errno == EAGAIN || errno == EWOULDBLOCK ? MBEDTLS_ERR_SSL_TIMEOUT : MBEDTLS_ERR_NET_RECV_FAILED;
+}
+
+static int verify_socket(http_conn_t *c, const char *host, http_info_t *info)
+{
+    if (root_count <= 0) {
+        info->cert_error = 1;
+        snprintf(info->error, sizeof(info->error), "verified HTTPS certificate store is unavailable");
+        return 0;
+    }
+    c->tls = calloc(1, sizeof(*c->tls));
+    if (!c->tls) {
+        snprintf(info->error, sizeof(info->error), "out of memory");
+        return 0;
+    }
+    mbedtls_ssl_init(c->tls);
+    int r = mbedtls_ssl_setup(c->tls, &tls_config);
+    if (r == 0) r = mbedtls_ssl_set_hostname(c->tls, host);
+    if (r == 0) {
+        mbedtls_ssl_set_bio(c->tls, &c->fd, tls_send, tls_recv, NULL);
+        r = mbedtls_ssl_handshake(c->tls);
+    }
+    if (r == 0) return 1;
+    info->cert_error = r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    char reason[80];
+    mbedtls_strerror(r, reason, sizeof(reason));
+    snprintf(info->error, sizeof(info->error), "%.78s: %s (0x%04x)", host, reason, (unsigned)-r);
+    return 0;
+}
+#endif
+
+static int transport_read(http_conn_t *c, void *data, size_t n)
+{
+#ifdef PSDM_VERIFIED_TLS
+    if (c->tls) {
+        int r = mbedtls_ssl_read(c->tls, data, n);
+        if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
+        return r >= 0 ? r : -1;
+    }
+#endif
+    return (int)socket_recv(c->fd, data, n);
+}
+
+static int transport_write(http_conn_t *c, const char *data, size_t n)
+{
+    while (n) {
+        ssize_t sent;
+#ifdef PSDM_VERIFIED_TLS
+        if (c->tls) sent = mbedtls_ssl_write(c->tls, (const unsigned char *)data, n);
+        else
+#endif
+            sent = socket_send(c->fd, data, n);
+        if (sent <= 0) return 0;
+        n -= (size_t)sent;
+        data += sent;
+    }
+    return 1;
+}
+
+static http_conn_t *socket_open(const char *url, const char *range, const sent_t *sent,
+                                const char *form, http_info_t *info)
+{
+    const int secure = !strncmp(url, "https://", 8);
+#ifndef PSDM_VERIFIED_TLS
+    if (secure) {
         snprintf(info->error, sizeof(info->error), "the PC build speaks plain HTTP only");
         return NULL;
     }
-    const char *h = url + 7;
+#endif
+    if (!secure && strncmp(url, "http://", 7)) return NULL;
+    char host[256], port[8];
+    snprintf(port, sizeof(port), "%s", secure ? "443" : "80");
+    const char *h = url + (secure ? 8 : 7);
     size_t hl = strcspn(h, "/?#");
+    if (!hl || hl >= sizeof(host)) return NULL;
     const char *path = h + hl;
     snprintf(host, sizeof(host), "%.*s", (int)hl, h);
     char *colon = strchr(host, ':');
@@ -740,42 +952,8 @@ static http_conn_t *open_once(const char *url, const char *range, int insecure, 
         snprintf(port, sizeof(port), "%s", colon + 1);
         *colon = 0;
     }
-    struct addrinfo hints, *ai = NULL;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host, port, &hints, &ai) != 0 || !ai) {
-        snprintf(info->error, sizeof(info->error), "%s: name not found", host);
-        return NULL;
-    }
-    int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-    struct timeval tv = { 10, 0 };
-    if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    if (fd < 0 || connect(fd, ai->ai_addr, ai->ai_addrlen) != 0) {
-        snprintf(info->error, sizeof(info->error), "%s: no connection (%s)", host, strerror(errno));
-        if (fd >= 0) close(fd);
-        freeaddrinfo(ai);
-        return NULL;
-    }
-    freeaddrinfo(ai);
-    char *req = malloc(REQ_MAX);
-    char body_hdr[200] = "";
-    if (sent->body)
-        snprintf(body_hdr, sizeof(body_hdr), "Content-Type: %s\r\nContent-Length: %zu\r\n", sent->type ? sent->type : "application/octet-stream",
-                 sent->body_len);
-    int n = !req ? -1 : snprintf(req, REQ_MAX, "%s %s%s HTTP/1.1\r\nHost: %.*s\r\nUser-Agent: %s\r\n%s%s%s%s%s%s%s%s%s%s%s%s%sConnection: close\r\n\r\n",
-                     sent->method ? sent->method : "GET", *path == '/' ? "" : "/", path, (int)hl, h, sent->agent, range ? "Range: " : "", range ? range : "",
-                     range ? "\r\n" : "", sent->cookie ? "Cookie: " : "", sent->cookie ? sent->cookie : "", sent->cookie ? "\r\n" : "",
-                     sent->auth ? "Authorization: " : "", sent->auth ? sent->auth : "", sent->auth ? "\r\n" : "",
-                     sent->referer[0] ? "Referer: " : "", sent->referer, sent->referer[0] ? "\r\n" : "", body_hdr);
-    int went = n > 0 && n < (int)REQ_MAX && send(fd, req, (size_t)n, 0) == n &&
-               (!sent->body || send(fd, sent->body, sent->body_len, 0) == (ssize_t)sent->body_len);
-    free(req);
-    if (!went) {
-        snprintf(info->error, sizeof(info->error), "%s: send failed", host);
-        close(fd);
-        return NULL;
-    }
+    int fd = open_socket(host, port, info);
+    if (fd < 0) return NULL;
     http_conn_t *c = calloc(1, sizeof(*c));
     if (c) c->buf = malloc(HDR_MAX + 1);
     if (!c || !c->buf) {
@@ -785,10 +963,45 @@ static http_conn_t *open_once(const char *url, const char *range, int insecure, 
         return NULL;
     }
     c->fd = fd;
+#ifdef PSDM_VERIFIED_TLS
+    if (secure && !verify_socket(c, host, info)) {
+        conn_free(c);
+        return NULL;
+    }
+#endif
+    if (!strcmp(host, "passport.baidu.com") && !strncmp(path, "/channel/unicast?", 17)) {
+        struct timeval poll_timeout = { 37, 0 };
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &poll_timeout, sizeof(poll_timeout));
+    }
+    const char *method = form ? "POST" : (sent->method ? sent->method : "GET");
+    const char *body_ptr = form ? form : sent->body;
+    size_t body_len = form ? strlen(form) : (sent->body ? sent->body_len : 0);
+    const char *ctype = form ? "application/x-www-form-urlencoded" : (sent->type ? sent->type : "application/octet-stream");
+    char *req = malloc(REQ_MAX);
+    int n = !req ? -1 : snprintf(req, REQ_MAX, "%s %s%s HTTP/1.1\r\nHost: %.*s\r\nUser-Agent: %s\r\n%s%s%s%s%s%s%s%s%s%s%s%sConnection: close\r\n",
+                     method,
+                     *path == '/' ? "" : "/", path, (int)hl, h, sent->agent, range ? "Range: " : "", range ? range : "",
+                     range ? "\r\n" : "", sent->cookie ? "Cookie: " : "", sent->cookie ? sent->cookie : "", sent->cookie ? "\r\n" : "",
+                     sent->auth ? "Authorization: " : "", sent->auth ? sent->auth : "", sent->auth ? "\r\n" : "",
+                     sent->referer[0] ? "Referer: " : "", sent->referer, sent->referer[0] ? "\r\n" : "");
+    if (n > 0 && (size_t)n < REQ_MAX) {
+        int extra = body_ptr ? snprintf(req + n, REQ_MAX - (size_t)n,
+            "Content-Type: %s\r\nContent-Length: %zu\r\n\r\n", ctype, body_len)
+            : snprintf(req + n, REQ_MAX - (size_t)n, "\r\n");
+        n = extra < 0 ? -1 : n + extra;
+    }
+    int went = n > 0 && (size_t)n < REQ_MAX && transport_write(c, req, (size_t)n) &&
+               (!body_ptr || !body_len || transport_write(c, body_ptr, body_len));
+    free(req);
+    if (!went) {
+        snprintf(info->error, sizeof(info->error), "%s: send failed", host);
+        conn_free(c);
+        return NULL;
+    }
     size_t got = 0;
     char *end = NULL;
     while (got < HDR_MAX) {
-        ssize_t r = recv(fd, c->buf + got, HDR_MAX - got, 0);
+        int r = transport_read(c, c->buf + got, HDR_MAX - got);
         if (r <= 0) break;
         got += (size_t)r;
         c->buf[got] = 0;
@@ -805,32 +1018,92 @@ static http_conn_t *open_once(const char *url, const char *range, int insecure, 
     c->body_len = got - c->body_off;
     char v[64];
     c->remaining = http_header(c->hdrs, c->hdr_len, "Content-Length", v, sizeof(v)) ? strtoll(v, NULL, 10) : -1;
+    if (http_header(c->hdrs, c->hdr_len, "Transfer-Encoding", v, sizeof(v))) {
+        if (strcasecmp(v, "chunked") != 0 || c->remaining >= 0) {
+            snprintf(info->error, sizeof(info->error), "unsupported HTTP body framing");
+            conn_free(c);
+            return NULL;
+        }
+        c->chunked = 1;
+    }
     return c;
+}
+
+static int body_read(http_conn_t *c, void *buf, size_t n)
+{
+    if (!c->body_len) return transport_read(c, buf, n);
+    size_t k = c->body_len < n ? c->body_len : n;
+    memcpy(buf, c->buf + c->body_off, k);
+    c->body_off += k;
+    c->body_len -= k;
+    return (int)k;
+}
+
+static int chunk_line(http_conn_t *c, char *line, size_t size)
+{
+    for (size_t i = 0; i < size - 1; i++) {
+        if (body_read(c, line + i, 1) != 1) return 0;
+        if (line[i] == '\n') {
+            if (!i || line[i - 1] != '\r') return 0;
+            line[i - 1] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int chunk_read(http_conn_t *c, void *buf, size_t n)
+{
+    if (c->chunk_end) return 0;
+    if (c->chunk_left == 0) {
+        char line[1024], *end;
+        if (c->remaining == 0 && (!chunk_line(c, line, sizeof(line)) || *line)) return -1;
+        if (!chunk_line(c, line, sizeof(line)) || !isxdigit((unsigned char)*line)) return -1;
+        errno = 0;
+        c->chunk_left = strtoll(line, &end, 16);
+        if (errno == ERANGE || (*end && *end != ';')) return -1;
+        if (c->chunk_left == 0) {
+            for (int i = 0; i < 64 && chunk_line(c, line, sizeof(line)); i++) {
+                if (!*line) { c->chunk_end = 1; return 0; }
+            }
+            return -1;
+        }
+        c->remaining = 0;  /* Subsequent chunks have a CRLF after their payload. */
+    }
+    if ((long long)n > c->chunk_left) n = (size_t)c->chunk_left;
+    int r = body_read(c, buf, n);
+    if (r <= 0) return -1;
+    c->chunk_left -= r;
+    return r;
 }
 
 int http_read(http_conn_t *c, void *buf, size_t n)
 {
+    if (!n) return 0;
+#ifdef __PROSPERO__
+    if (c->fd < 0) {
+        int r = sceHttpReadData(c->req, buf, n);
+        return r < 0 ? -1 : r;
+    }
+#endif
+    if (c->chunked) return chunk_read(c, buf, n);
     if (c->remaining == 0) return 0;
     if (c->remaining > 0 && (long long)n > c->remaining) n = (size_t)c->remaining;
-    size_t k;
-    if (c->body_len > 0) {
-        k = c->body_len < n ? c->body_len : n;
-        memcpy(buf, c->buf + c->body_off, k);
-        c->body_off += k;
-        c->body_len -= k;
-    } else {
-        ssize_t r = recv(c->fd, buf, n, 0);
-        if (r < 0) return -1;
-        if (r == 0) return c->remaining > 0 ? -1 : 0;
-        k = (size_t)r;
+    int got = body_read(c, buf, n);
+    if (c->remaining > 0) {
+        if (got <= 0) return -1;
+        c->remaining -= got;
     }
-    if (c->remaining > 0) c->remaining -= (long long)k;
-    return (int)k;
+    return got;
 }
 
 void http_abort(http_conn_t *c)
 {
-    if (c && c->fd >= 0) shutdown(c->fd, SHUT_RDWR);
+    if (!c) return;
+    if (c->fd >= 0) shutdown(c->fd, SHUT_RDWR);
+#ifdef __PROSPERO__
+    else if (c->req >= 0) sceHttpAbortRequest(c->req);
+#endif
 }
 
 void http_close(http_conn_t *c)
@@ -838,12 +1111,66 @@ void http_close(http_conn_t *c)
     if (c) conn_free(c);
 }
 
-static int retry_with_der(void)
+static http_conn_t *open_once(const char *url, const char *range, int insecure, const sent_t *sent, http_info_t *info)
 {
-    return 0;
+#ifdef __PROSPERO__
+    if (insecure || strncmp(url, "https://", 8)) return native_open(url, range, insecure, sent, info);
+#else
+    (void)insecure;
+#endif
+    return socket_open(url, range, sent, NULL, info);
 }
 
-#endif
+http_conn_t *http_baidu_request(const char *url, const char *form, const char *cookie, const char *referer, int *status,
+                               void (*headers)(void *, const char *, size_t), void *context)
+{
+    int oauth = !strncmp(url, "https://openapi.baidu.com/oauth/2.0/", sizeof("https://openapi.baidu.com/oauth/2.0/") - 1);
+    sent_t sent = { .agent = referer ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" : BAIDU_AGENT,
+                    .cookie = cookie && *cookie ? cookie : NULL };
+    if ((!strncmp(url, "https://passport.baidu.com/", 27) ||
+         !strncmp(url, "https://pan.baidu.com/", 22) || (oauth && (!cookie || !*cookie))) &&
+        plain_text(url) && !strpbrk(url, " #\\") &&
+        (!cookie || plain_text(cookie)) &&
+        (!referer || (strlen(referer) < sizeof(sent.referer) && plain_text(referer) &&
+                      !strpbrk(referer, " #\\") && !strncmp(referer, "https://pan.baidu.com/", 22)))) {
+        snprintf(sent.referer, sizeof(sent.referer), "%s", referer ? referer : "https://pan.baidu.com/");
+        http_info_t info = { 0 };
+        http_conn_t *c = socket_open(url, NULL, &sent, form, &info);
+        if (c) {
+            *status = c->status;
+            if (headers) headers(context, c->hdrs, c->hdr_len);
+            return c;
+        }
+        log_line("http: baidu metadata connection failed: %s", info.error[0] ? info.error : "invalid request");
+    }
+    *status = 0;
+    return NULL;
+}
+
+int http_baidu_ticket(const char *url, const char *token, char *out, size_t capacity)
+{
+    static const char pcs[] = "https://d.pcs.baidu.com/";
+    static const char pan[] = "https://pan.baidu.com/rest/";
+    if (!out || !capacity || !url || !token || !*token ||
+        (strncmp(url, pcs, sizeof(pcs) - 1) && strncmp(url, pan, sizeof(pan) - 1)) ||
+        !http_cloud_opts(HTTP_BAIDU, url, NULL) ||
+        strspn(token, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-") != strlen(token)) return 0;
+    char *input = malloc(2 * HTTP_URL_MAX);
+    if (!input) return 0;
+    char *location = input + HTTP_URL_MAX;
+    int n = snprintf(input, HTTP_URL_MAX, "%s%caccess_token=%s", url, strchr(url, '?') ? '&' : '?', token);
+    sent_t sent = { .agent = BAIDU_AGENT };
+    http_info_t info = { 0 };
+    http_conn_t *c = n > 0 && n < HTTP_URL_MAX ? socket_open(input, "bytes=0-0", &sent, NULL, &info) : NULL;
+    int ok = c && (c->status == 302 || c->status == 303 || c->status == 307 || c->status == 308) &&
+             http_header(c->hdrs, c->hdr_len, "Location", location, HTTP_URL_MAX) &&
+             strlen(location) < HTTP_URL_MAX - 1 && http_url_resolve(url, location, out, capacity) &&
+             !strstr(out, token) && http_cloud_opts(HTTP_BAIDU, out, NULL);
+    http_close(c);
+    memset(input, 0, 2 * HTTP_URL_MAX);
+    free(input);
+    return ok;
+}
 
 /* ---------------------------------------------------------------- redirects (both builds) */
 
@@ -859,14 +1186,20 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
 {
     char range[64], where[256];
     sent_t sent;
-    char *cur = malloc(3 * HTTP_URL_MAX), *next = cur + HTTP_URL_MAX, *loc = next + HTTP_URL_MAX;
+    char *cur = malloc(3 * HTTP_URL_MAX);
     http_conn_t *c = NULL;
     memset(info, 0, sizeof(*info));
     if (!cur) {
         snprintf(info->error, sizeof(info->error), "out of memory");
         return NULL;
     }
-    info->length = info->range_start = info->range_total = -1;
+    char *next = cur + HTTP_URL_MAX, *loc = next + HTTP_URL_MAX;
+    info->length = info->range_start = info->range_end = info->range_total = -1;
+    if (opts && opts->source != HTTP_WEB && !http_cloud_opts(opts->source, url, NULL)) {
+        snprintf(info->error, sizeof(info->error), "the download link does not match its configured source");
+        free(cur);
+        return NULL;
+    }
     if (start >= 0) {
         if (end >= 0) snprintf(range, sizeof(range), "bytes=%lld-%lld", start, end);
         else snprintf(range, sizeof(range), "bytes=%lld-", start);
@@ -877,7 +1210,7 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
     uint64_t seen[MAX_HOPS + 2];
     int nseen = 0;
     seen[nseen++] = url_hash(cur);
-    int retried = 0, hop = 0;
+    int hop = 0;
     for (;;) {
         if (hop++ > MAX_HOPS) {
             snprintf(info->error, sizeof(info->error), "more than %d redirects", MAX_HOPS);
@@ -885,22 +1218,22 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
         }
         pick_headers(opts, site, cur, &sent);
         c = open_once(cur, start >= 0 ? range : NULL, insecure, &sent, info);
-        if (!c) {
-            if (info->cert_error && !insecure && !retried && retry_with_der()) {
-                retried = 1;
-                hop--;
-                memset(info->error, 0, sizeof(info->error));
-                info->cert_error = 0;
-                continue;
-            }
-            break;
-        }
+        if (!c) break;
         info->status = c->status;
         if (c->status >= 300 && c->status < 400 && http_header(c->hdrs, c->hdr_len, "Location", loc, HTTP_URL_MAX)) {
             http_close(c);
             c = NULL;
             if (!http_url_resolve(cur, loc, next, HTTP_URL_MAX)) {
                 snprintf(info->error, sizeof(info->error), "redirect to an unusable address");
+                break;
+            }
+            if (!insecure && !strncmp(cur, "https://", 8) && strncmp(next, "https://", 8)) {
+                snprintf(info->error, sizeof(info->error), "HTTPS verification refused a redirect to HTTP");
+                break;
+            }
+            if (opts && opts->source != HTTP_WEB &&
+                (opts->source == HTTP_CLOUD_RELAY || !http_cloud_opts(opts->source, next, NULL))) {
+                snprintf(info->error, sizeof(info->error), "the download redirected outside its configured source");
                 break;
             }
             http_url_for_log(next, where, sizeof(where));
@@ -919,6 +1252,13 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
         }
         if (c->status < 200 || c->status >= 300) {
             url_host(cur, where, sizeof(where));
+            if (c->status == 429) {
+                char value[32], *end;
+                if (http_header(c->hdrs, c->hdr_len, "Retry-After", value, sizeof(value)) && isdigit((unsigned char)value[0])) {
+                    long seconds = strtol(value, &end, 10);
+                    if (!*end) info->retry_after_s = seconds > 120 ? 121 : (int)seconds;
+                }
+            }
             /* Sites that check for a browser answer a page's link with a page and one of these */
             if (c->status == 401 || c->status == 403 || c->status == 503) read_kind(c->hdrs, c->hdr_len, info);
             snprintf(info->error, sizeof(info->error), "%s answered HTTP %d", where, c->status);
@@ -950,7 +1290,6 @@ int http_call(const char *method, const char *url, int insecure, const char *aut
     out[0] = 0;
     *status = 0;
     http_conn_t *c = open_once(url, NULL, insecure, &sent, &info);
-    if (!c && info.cert_error && !insecure && retry_with_der()) c = open_once(url, NULL, insecure, &sent, &info);
     if (!c) {
         snprintf(err, errn, "%s", info.error);
         return 0;

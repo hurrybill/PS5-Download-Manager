@@ -300,7 +300,13 @@ int main(void)
 {
     char tmpl[] = "/tmp/ps5dm-pkg-XXXXXX", cmd[300];
     if (!mkdtemp(tmpl)) return 1;
-    snprintf(g_root, sizeof(g_root), "%s", tmpl);
+    char *root = realpath(tmpl, NULL);
+    if (!root) {
+        rmdir(tmpl);
+        return 1;
+    }
+    snprintf(g_root, sizeof(g_root), "%s", root);
+    free(root);
     const char *roots[] = { g_root };
     fs_set_roots(roots, 1);
     test_pkg_read_tells_games_updates_and_dlc();

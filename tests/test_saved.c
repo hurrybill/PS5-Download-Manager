@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int g_checks, g_failures;
 static char g_root[256];
@@ -111,7 +112,13 @@ int main(void)
 {
     char tmpl[] = "/tmp/ps5dm_saved_XXXXXX", logp[300], cmd[300];
     if (!mkdtemp(tmpl)) return 1;
-    snprintf(g_root, sizeof(g_root), "%s", tmpl);
+    char *root = realpath(tmpl, NULL);
+    if (!root) {
+        rmdir(tmpl);
+        return 1;
+    }
+    snprintf(g_root, sizeof(g_root), "%s", root);
+    free(root);
     snprintf(logp, sizeof(logp), "%s/log.txt", g_root);
     log_init(logp);
     test_saved_add_link_survives_a_restart();

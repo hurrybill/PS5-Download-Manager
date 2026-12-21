@@ -1,6 +1,17 @@
 build/
 dist/
 *.elf
+*.o
+*.a
+*.pkg
+*.rar
+*.7z
+*.zip
+*.log
+.DS_Store
+__pycache__/
+.venv/
+.claude/settings*.json
 anotacoes/
 third_party/
 tests/archives/

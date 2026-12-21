@@ -112,7 +112,7 @@ static void test_extract_without_subfolder_fills_the_folder(const char *dir, con
     for (int i = 0; i < 4; i++) {
         snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
         extract(path, out, i == 0 ? "Senha123" : "", 0, 0, code, err);
-        snprintf(cmd, sizeof(cmd), "grep -q mine '%s/text.txt' && test \"$(ls -A '%s' | wc -l)\" = 2 && test -z \"$(ls -A '%s/sub')\"", out, out, out);
+        snprintf(cmd, sizeof(cmd), "grep -q mine '%s/text.txt' && test \"$(ls -A '%s' | wc -l)\" -eq 2 && test -z \"$(ls -A '%s/sub')\"", out, out, out);
         snprintf(what, sizeof(what), "%s over existing files is refused: %s (%s)", files[i], code, err);
         check(!strcmp(code, "exists") && run(cmd), what);
     }

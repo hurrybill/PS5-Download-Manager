@@ -16,6 +16,26 @@ If PS5 Download Manager helps you, you can support it on [Ko-fi](https://ko-fi.c
 
 ![Step by step](docs/images/tutorial-en.png)
 
+### Baidu Netdisk and Quark Drive
+
+Pick the drive under **Source** and choose where to save the files. The PS5 downloads directly, with HTTPS verification and four connections selected initially.
+
+- **Baidu Netdisk:** paste a Baidu share link and enter its access code if needed. Select **Sign in to Baidu**, scan the code with the Baidu Netdisk app and approve. Choose **List share files**, open the directory, and select the files to download. Keep the dashboard open while it adds the selected files. The PS5 signs in, verifies the share through Baidu's web service, and downloads the files directly. No PC or companion uploader is required. The authorised session stays in memory until you disconnect, restart the downloader or leave the session idle. Sign in again if it expires. The downloader queues a file after Baidu serves a verified range for the listed size. It checks that size again when the job starts. If the server changes a segment’s range, total size or file validator, the download stops and keeps the partial file. When a Baidu validator changes or is missing at resume, the manager compares the saved bytes before continuing. When Baidu requires an account for the file itself, use **My Baidu files** with an authorised Open Platform application. You can also paste a temporary file URL from `tools/baidu_link.py`.
+- **My Baidu files:** open the download manager on the console and select this source. Enter the App Key and App Secret for your own Baidu Netdisk Open Platform application. Follow the device authorization page on your phone, then browse the files your account and application can read. Save external shares to your authorised drive first. The console obtains the file's download link and verifies its range and size before queueing it. A link that requires forwarding the OAuth credential to the file server cannot enter this queue. Credentials stay in memory and authorization setup accepts only loopback requests.
+- **Quark Drive:** paste a temporary HTTPS file link from your authorised Quark session if it can serve the file without your account cookies. A `pan.quark.cn/s/…` link is a sharing page. For files that require an active account session on every request, use the [official Quark client](https://github.com/quark-clouddrive/quarkclouddrive_offical).
+
+Treat temporary links like passwords until they expire. If a link expires, use **New link** on the paused or failed task with a fresh link to the same file. The manager compares every saved range before continuing. This reads those bytes from the new source again and leaves the partial in place if the comparison fails. Keep OAuth tokens and session cookies out of the dashboard.
+
+For a network that returns fake IPs for Baidu's authentication and ticket endpoints, the optional PS5 build setting `BAIDU_ROUTER_DNS` can point to the local router. The downloader retries these specific Baidu hosts through the router only when the system returns an address in `198.18.0.0/15`. It keeps verifying each certificate against the original hostname.
+
+For files whose download endpoint requires the account session on every request, the optional **Cloud file via local bridge** can serve a file already downloaded to a computer or mounted NAS. Run:
+
+```sh
+python3 tools/cloud_file.py "/path/to/downloaded/file.rar" --bind COMPUTER_IP --ps5-ip PS5_IP
+```
+
+With Quark's official CLI already signed in, `--quark-cli /path/to/quark-drive.cjs --quark-fid FILE_ID --staging-dir /path/to/staging` replaces the positional file and stages the download first. Use the official client to save a share and select the file before passing its account file ID. The bridge serves just that file to the specified PS5, supports ranges and expires after 24 hours by default. Keep the bridge running while the PS5 copies the bytes over the LAN. Keep the staged file until the transfer is confirmed, so a fresh ticket can resume it if needed.
+
 ## What it does
 
 Downloads:
@@ -49,7 +69,7 @@ Files:
 
 A Help tab answers the common questions: rest mode (don't: the console freezes the download and can crash on waking), playing while it downloads, extracts or installs, and external drives.
 
-The page and notifications are in English, Portuguese, Spanish, French, German, Russian and Japanese. They follow the console's language, and the page has a selector at the top.
+The page and notifications are in English, Portuguese, Spanish, French, German, Russian, Japanese and Simplified Chinese. They follow the console's language, and the page has a selector at the top.
 
 Horizonte is the default theme. Its astronaut rides the progress bar as your download advances. Choose **Electric** for a simple navy and cyan layout with the app icon and a plain progress bar. The **Theme** menu also offers Cartucho, Sky, Akira, Arcade, Neko and Turbo. Each browser remembers its own choice. Progress animations follow your device's reduced motion preference.
 
@@ -67,7 +87,7 @@ Torrent files, torrents without TorBox, and Mega do not work.
 
 ## Good to know
 
-- **HTTPS certificates are not checked.** The PS5 gives a payload no certificate store. Downloads over HTTPS are encrypted, but the payload cannot tell whether the server is the real one.
+- Generic web links default to skipping HTTPS certificate checks. The Baidu Netdisk and Quark Drive entries enable certificate verification using the CA roots bundled with the payload and reject redirects from HTTPS to HTTP.
 - **Anyone on your network can open the page.** It has no password. Use it on a network you trust.
 - The log is behind the Log button at the bottom of the page, and on the console at `/data/ps5dm/ps5dm.txt`. Send it along when you report a problem. It holds the hosts and paths of your links, without their query strings.
 - **Updates.** From this version on, a balloon at the top of the page says when a new version is out. Press Update and PS5 Download Manager downloads it from GitHub into `/data/ps5dm/update/` and restarts, once nothing is downloading, extracting or installing. The updated file stays there: even if you start an older copy after a reboot (from a USB drive, Payload Manager, ProsperoMgr or any loader, online or offline), it automatically hands over to the newer version. The file is checked against the SHA-256 GitHub publishes before it runs, and it is started through your loader's elfldr (port 9021); if your loader has none, the new file waits in `/data/ps5dm/update/` and you send it yourself. It asks GitHub for the latest version when it starts and every 6 hours, and sends nothing else.

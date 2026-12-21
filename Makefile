@@ -32,6 +32,8 @@ test: $(DEPS_O)
 	for f in web/art/*; do n=$$(basename $$f); python3 tools/embed_web.py $$f $(GEN)/art_$${n%.*}_$${n##*.}.h ART_$${n%.*}; done
 	$(CC_HOST) $(HFLAGS) src/json.c src/http.c src/log.c tests/test_parse.c -lpthread -o $(BUILD)/test_parse
 	./$(BUILD)/test_parse
+	$(CC_HOST) $(HFLAGS) src/json.c src/baidu.c tests/test_baidu_share.c -lpthread -o $(BUILD)/test_baidu_share
+	./$(BUILD)/test_baidu_share
 	$(CC_HOST) $(HFLAGS) src/http.c src/log.c src/resolve.c tests/test_resolve.c -lpthread -o $(BUILD)/test_resolve
 	./$(BUILD)/test_resolve
 	$(CC_HOST) $(HFLAGS) src/util.c src/log.c src/json.c src/fs.c tests/test_fs.c -lpthread -o $(BUILD)/test_fs
@@ -40,7 +42,7 @@ test: $(DEPS_O)
 	$(CC_HOST) $(HFLAGS) $(CORE) tests/test_dl_local.c -lpthread -o $(BUILD)/test_dl_local
 	./$(BUILD)/test_dl_local > $(BUILD)/test_dl_local.out || (grep -E "FAIL|checks" $(BUILD)/test_dl_local.out; false)
 	grep checks $(BUILD)/test_dl_local.out
-	$(CC_HOST) $(HFLAGS) $(HDEPS) $(CORE) $(ARC) src/pkg.c src/catch.c src/saved.c src/update.c src/web.c src/launcher.c src/main.c $(DEPS_O) -lpthread -o $(BUILD)/ps5dm_host
+	$(CC_HOST) $(HFLAGS) $(HDEPS) $(CORE) $(ARC) src/pkg.c src/catch.c src/saved.c src/update.c src/baidu.c src/web.c src/launcher.c src/main.c $(DEPS_O) -lpthread -o $(BUILD)/ps5dm_host
 	$(CC_HOST) $(HFLAGS) $(HDEPS) src/util.c src/log.c src/json.c src/ui_text.c src/fs.c src/exhistory.c $(ARC) tests/test_extract.c $(DEPS_O) -lpthread -o $(BUILD)/test_extract
 	./$(BUILD)/test_extract tests/archives > $(BUILD)/test_extract.out || (grep -E "FAIL|checks" $(BUILD)/test_extract.out; false)
 	grep checks $(BUILD)/test_extract.out
@@ -56,7 +58,9 @@ test: $(DEPS_O)
 	./$(BUILD)/test_saved
 	$(CC_HOST) $(HFLAGS) $(HDEPS) src/util.c src/log.c src/json.c src/ui_text.c src/http.c src/fs.c src/update.c tests/test_update.c $(DEPS_O) -lpthread -o $(BUILD)/test_update
 	./$(BUILD)/test_update
-	@if command -v node > /dev/null; then node tests/test_curl.js; else echo 'test_curl: skipped, no node here'; fi
+	@if command -v node > /dev/null; then node tests/test_curl.js && node tests/test_download_actions.js; else echo 'test_curl: skipped, no node here'; fi
+	python3 -B tests/test_baidu_link.py
+	python3 -B tests/test_cloud_file.py
 	python3 tools/check_i18n.py
 
 clean:

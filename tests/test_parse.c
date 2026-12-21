@@ -137,6 +137,26 @@ static void test_jb_str_control_chars_escape(void)
     jb_free(&b);
 }
 
+static void test_http_cloud_opts_checks_origin_and_uses_fixed_headers(void)
+{
+    http_opts_t opts;
+    check(http_cloud_opts(HTTP_BAIDU, "https://cdn.baidupcs.com/file?sign=short", &opts) &&
+          !strcmp(opts.agent, "netdisk") && opts.source == HTTP_BAIDU,
+          "a Baidu file gets its fixed agent");
+    check(http_cloud_opts(HTTP_QUARK, "https://drive-pc.quark.cn/file?sign=short", &opts) &&
+          !strcmp(opts.referer, "https://pan.quark.cn/"), "a Quark file gets its fixed referer");
+    check(!http_cloud_opts(HTTP_BAIDU, "https://cdn.baidupcs.com/file?%61ccess_token=secret", NULL), "rejects an encoded account token");
+    check(!http_cloud_opts(HTTP_BAIDU, "http://cdn.baidupcs.com/file", NULL), "rejects clear-text provider links");
+    check(!http_cloud_opts(HTTP_QUARK, "https://pan.quark.cn/s/test", NULL), "rejects Quark share pages");
+    check(!http_cloud_opts(HTTP_QUARK, "https://quark.cn.example.net/file", NULL), "rejects misleading host names");
+    const char *ticket = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    char url[160];
+    snprintf(url, sizeof(url), "http://192.168.10.20:8175/file?ticket=%s", ticket);
+    check(http_cloud_opts(HTTP_CLOUD_RELAY, url, NULL), "accepts a local one-file ticket");
+    snprintf(url, sizeof(url), "http://1.2.3.4:8175/file?ticket=%s", ticket);
+    check(!http_cloud_opts(HTTP_CLOUD_RELAY, url, NULL), "rejects a non-LAN relay");
+}
+
 int main(void)
 {
     test_http_header_mixed_case_returns_trimmed_value();
@@ -149,6 +169,7 @@ int main(void)
     test_http_looks_like_page_html_only();
     test_json_reader_nested_object_reads_own_keys();
     test_jb_str_control_chars_escape();
+    test_http_cloud_opts_checks_origin_and_uses_fixed_headers();
     printf("test_parse: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;
 }

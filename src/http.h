@@ -5,6 +5,8 @@
 
 #define HTTP_URL_MAX 4096
 
+typedef enum { HTTP_WEB, HTTP_BAIDU, HTTP_QUARK, HTTP_CLOUD_RELAY } http_source_t;
+
 typedef struct http_conn http_conn_t;
 
 /* What the user's browser sends with a link, "" for none */
@@ -13,13 +15,16 @@ typedef struct {
     char auth[2048];       /* the Authorization header's value */
     char referer[1024];
     char agent[256];
+    http_source_t source;
 } http_opts_t;
 
 /* What a GET answered */
 typedef struct {
     int status;              /* the final HTTP status, 0 when there was no answer */
+    int retry_after_s;        /* HTTP 429 Retry-After delta, when supplied */
     long long length;        /* Content-Length, -1 when not sent */
     long long range_start;   /* from Content-Range, -1 when not sent */
+    long long range_end;     /* inclusive, -1 when not sent */
     long long range_total;   /* from Content-Range, -1 when not sent or "*" */
     char etag[128];
     char last_modified[64];
@@ -54,6 +59,22 @@ int http_same_site(const char *a, const char *b);
 
 /* 1 when no field holds a control character, which could forge another header. */
 int http_opts_ok(const http_opts_t *opts);
+
+/* The wire name of a download source; returns -1 for an unknown name. */
+int http_source_parse(const char *name);
+
+/* The name stored in and returned by the queue. */
+const char *http_source_name(http_source_t source);
+
+/* Checks the URL and builds the fixed headers for an account-free cloud file request. */
+int http_cloud_opts(http_source_t source, const char *url, http_opts_t *out);
+
+/* Makes one verified Baidu API request, without redirects, notifying the caller of response headers. */
+http_conn_t *http_baidu_request(const char *url, const char *form, const char *cookie, const char *referer, int *status,
+                               void (*headers)(void *, const char *, size_t), void *context);
+
+/* Redeems an Open Platform file endpoint at an exact Baidu origin for a credential-free redirect. */
+int http_baidu_ticket(const char *url, const char *token, char *out, size_t capacity);
 
 /* Reads body bytes. Returns how many, 0 at the end of the body, or -1 on an error. */
 int http_read(http_conn_t *c, void *buf, size_t n);

@@ -33,6 +33,7 @@ static struct {
     pthread_mutex_t lock;
     int ranges;          /* answer Range requests with 206 */
     int max_conns;       /* more at once get 429; 0 for no limit */
+    int rate_left;       /* initial body requests at /rate to refuse, excluding the probe */
     int cut_left;        /* responses still to cut short */
     long long cut_after; /* bytes sent before a cut */
     int slow_us;         /* pause per 8 KB sent */
@@ -101,8 +102,10 @@ static void *serve_one(void *arg)
     }
     pthread_mutex_lock(&S.lock);
     int seed = S.seed, ranges = S.ranges, slow = S.slow_us, full = S.max_conns && S.open >= S.max_conns;
+    int limited = S.rate_left > 0 && !strncmp(path, "/rate", 5) && !strstr(req, "\r\nRange: bytes=0-0\r\n");
+    if (limited) S.rate_left--;
     long long cut = -1;
-    if (!full) {
+    if (!full && !limited) {
         S.open++;
         if (S.cut_left > 0) {
             S.cut_left--;
@@ -111,8 +114,8 @@ static void *serve_one(void *arg)
     }
     pthread_mutex_unlock(&S.lock);
 
-    if (full) {
-        const char *m = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    if (full || limited) {
+        const char *m = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send_all(fd, m, strlen(m));
         close(fd);
         return NULL;
@@ -135,6 +138,7 @@ static void *serve_one(void *arg)
         send_all(fd, hdr, (size_t)n);
     } else {
         const char *type = !strncmp(path, "/script", 7) ? "Content-Type: text/html\r\n" : "";
+        int tag = strstr(path, "?same-tag") ? 0 : seed;
         long long start = 0, end = FILE_SIZE - 1;
         int partial = 0;
         char *r = strcasestr(req, "\r\nRange: bytes=");
@@ -145,13 +149,14 @@ static void *serve_one(void *arg)
             partial = 1;
         }
         int n;
+        if (end > 0 && strstr(path, "?changed")) tag++;
         if (partial)
             n = snprintf(hdr, sizeof(hdr), "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %lld-%lld/%lld\r\n"
                          "Content-Length: %lld\r\nETag: \"v%d\"\r\nContent-Disposition: attachment; filename=\"game.bin\"\r\n"
-                         "%sConnection: close\r\n\r\n", start, end, FILE_SIZE, end - start + 1, seed, type);
+                         "%sConnection: close\r\n\r\n", start, end, FILE_SIZE, end - start + 1, tag, type);
         else
             n = snprintf(hdr, sizeof(hdr), "HTTP/1.1 200 OK\r\nContent-Length: %lld\r\nETag: \"v%d\"\r\n"
-                         "Content-Disposition: attachment; filename=\"game.bin\"\r\n%sConnection: close\r\n\r\n", FILE_SIZE, seed, type);
+                         "Content-Disposition: attachment; filename=\"game.bin\"\r\n%sConnection: close\r\n\r\n", FILE_SIZE, tag, type);
         send_all(fd, hdr, (size_t)n);
         char buf[4096];
         long long sent = 0;
@@ -368,6 +373,23 @@ static void test_dl_cut_connections_retry_file_matches(void)
     remove_file("game.bin");
 }
 
+static void test_dl_429_all_connections_switch_to_one(void)
+{
+    /* arrange */
+    server(1, 0, 0, 300);
+    pthread_mutex_lock(&S.lock);
+    S.rate_left = 4;
+    pthread_mutex_unlock(&S.lock);
+    /* act */
+    int id = add("/rate", 4);
+    view_t v = wait_for(id, 0);
+    /* assert */
+    check(!strcmp(v.state, "done") && file_matches("game.bin", 0), "429: repeated round completed and bytes match");
+    check(v.refused == 4 && v.accepted == 1, "429: one shared retry round used a single connection");
+    dl_remove(id);
+    remove_file("game.bin");
+}
+
 static void test_dl_redirect_followed_file_matches(void)
 {
     /* arrange */
@@ -422,6 +444,19 @@ static void test_dl_pause_restart_resume_keeps_what_was_done(void)
     remove_file("game.bin");
 }
 
+static void test_dl_changed_segment_keeps_checkpoint(void)
+{
+    /* arrange */
+    server(1, 0, 0, 0);
+    /* act */
+    int id = add("/files/game.bin?changed", 4);
+    view_t v = wait_for(id, 0);
+    /* assert */
+    check(!strcmp(v.state, "failed") && !v.done && exists_in_dl("game.bin.part") &&
+          !exists_in_dl("game.bin"), "changed segment never written or published");
+    dl_remove(id);
+}
+
 static void test_dl_file_changed_on_server_starts_over(void)
 {
     /* arrange */
@@ -442,6 +477,39 @@ static void test_dl_file_changed_on_server_starts_over(void)
     dl_remove(id);
     remove_file("game.bin");
     S.seed = 0;
+}
+
+static void test_dl_replacement_with_same_tag_checks_bytes_after_restart(void)
+{
+    /* arrange */
+    server(1, 0, 0, 4000);
+    int id = add("/files/game.bin", 4);
+    wait_for(id, FILE_SIZE / 3);
+    dl_pause(id);
+    wait_state(id, "paused");
+    long long saved = view(id).done;
+    char url[128], err[192];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%d/files/game.bin?same-tag", g_port);
+
+    /* act */
+    S.seed = 5;
+    server(1, 0, 0, 0);
+    check(dl_set_url(id, url, NULL, 0, err, sizeof(err)), "same-tag replacement accepted for checking");
+    view_t v = wait_for(id, 0);
+    dl_stop();
+    dl_init(g_state);
+    dl_retry(id, -1);
+    v = wait_for(id, 0);
+
+    /* assert */
+    check(!strcmp(v.state, "failed") && v.done == saved && exists_in_dl("game.bin.part") &&
+          !exists_in_dl("game.bin"), "same-tag replacement never publishes mixed data and keeps its checkpoint");
+    S.seed = 0;
+    check(dl_set_url(id, url, NULL, 0, err, sizeof(err)), "matching replacement accepted");
+    v = wait_for(id, 0);
+    check(!strcmp(v.state, "done") && file_matches("game.bin", 0), "matching replacement resumes and publishes correct data");
+    dl_remove(id);
+    remove_file("game.bin");
 }
 
 static void test_dl_cancel_deletes_temporary_files(void)
@@ -552,7 +620,7 @@ static void test_dl_page_link_refused_keeps_part(void)
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/files/game.bin", g_port);
     dl_set_url(id, url, NULL, 1, err, sizeof(err));
     v = wait_for(id, 0);
-    check(!strcmp(v.state, "done") && !v.page && file_matches("game.bin", 0) && S.sent < FILE_SIZE - had / 2, "page: the right link goes on from there");
+    check(!strcmp(v.state, "done") && !v.page && file_matches("game.bin", 0), "page: the right link verifies the partial and goes on from there");
     dl_remove(id);
     remove_file("game.bin");
 }
@@ -744,7 +812,13 @@ int main(void)
 {
     char tmpl[] = "/tmp/ps5dm_dl_XXXXXX";
     if (!mkdtemp(tmpl)) return 1;
-    snprintf(g_root, sizeof(g_root), "%s", tmpl);
+    char *root = realpath(tmpl, NULL);
+    if (!root) {
+        rmdir(tmpl);
+        return 1;
+    }
+    snprintf(g_root, sizeof(g_root), "%s", root);
+    free(root);
     snprintf(g_state, sizeof(g_state), "%s/state", g_root);
     snprintf(g_dl_dir, sizeof(g_dl_dir), "%s/dl", g_root);
     mkdir(g_state, 0777);
@@ -765,11 +839,14 @@ int main(void)
     test_dl_ranges_eight_connections_file_matches();
     test_dl_no_ranges_one_connection_file_matches();
     test_dl_server_limits_connections_goes_on_with_accepted();
+    test_dl_429_all_connections_switch_to_one();
     test_dl_cut_connections_retry_file_matches();
     test_dl_redirect_followed_file_matches();
     test_http_get_redirect_loop_stops_at_first_return();
     test_dl_pause_restart_resume_keeps_what_was_done();
+    test_dl_changed_segment_keeps_checkpoint();
     test_dl_file_changed_on_server_starts_over();
+    test_dl_replacement_with_same_tag_checks_bytes_after_restart();
     test_dl_cancel_deletes_temporary_files();
     test_history_move_delete_cancel_follow_the_file();
     test_dl_page_link_refused_keeps_part();

@@ -15,10 +15,13 @@ GEN       := $(BUILD)/gen
 
 CFLAGS    := -std=c11 -Wall -Wextra -Wframe-larger-than=8192 -O2 -Isrc -I$(GEN)
 CFLAGS    += -DPSDM_VERSION='"$(VERSION)"' -DPSDM_BUILD=$(BUILD_NUM)
+ifneq ($(strip $(BAIDU_ROUTER_DNS)),)
+CFLAGS    += -DPSDM_BAIDU_ROUTER_DNS='"$(BAIDU_ROUTER_DNS)"'
+endif
 CFLAGS    += $(DEPS_INC) -DHAVE_CONFIG_H -D__LIBARCHIVE_BUILD
 LDLIBS    += -lSceHttp -lSceSsl -lSceNet -lSceSystemService -lSceAppInstUtil
 
-SRCS := src/util.c src/log.c src/json.c src/ui_text.c src/http.c src/fs.c src/history.c src/saved.c src/update.c src/exhistory.c src/settings.c src/resolve.c src/torbox.c src/dl.c src/arc.c src/arc_rar.c src/arc_7z.c src/arc_zip.c src/extract.c src/pkg.c src/catch.c src/web.c src/launcher.c src/main.c
+SRCS := src/util.c src/log.c src/json.c src/ui_text.c src/http.c src/fs.c src/history.c src/saved.c src/update.c src/exhistory.c src/settings.c src/resolve.c src/torbox.c src/dl.c src/arc.c src/arc_rar.c src/arc_7z.c src/arc_zip.c src/extract.c src/pkg.c src/catch.c src/baidu.c src/web.c src/launcher.c src/main.c
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 HEADERS := $(wildcard src/*.h)
@@ -66,9 +69,9 @@ $(BUILD)/http.o: $(GEN)/certs_pem.h
 # update.o was left out once, and a 1.1.99 test build compared GitHub's 1.2.0 with 1.2.0 (PS5, 10 Dec).
 $(GEN)/version.stamp: FORCE
 	@mkdir -p $(GEN)
-	@echo '$(VERSION) $(BUILD_NUM)' | cmp -s - $@ || echo '$(VERSION) $(BUILD_NUM)' > $@
+	@echo '$(VERSION) $(BUILD_NUM) $(BAIDU_ROUTER_DNS)' | cmp -s - $@ || echo '$(VERSION) $(BUILD_NUM) $(BAIDU_ROUTER_DNS)' > $@
 FORCE:
-$(BUILD)/main.o $(BUILD)/web.o $(BUILD)/update.o: $(GEN)/version.stamp
+$(BUILD)/main.o $(BUILD)/web.o $(BUILD)/update.o $(BUILD)/http.o: $(GEN)/version.stamp
 
 clean:
 	rm -rf $(BUILD)

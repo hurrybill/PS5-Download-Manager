@@ -33,6 +33,7 @@
 #define DEFAULT_CONNS 32
 #define MAX_REFRESH   3                     /* new links asked for in a run without progress */
 #define OPTS_MSG      "the cookie and the other headers must be one line each"
+#define RELINK_MSG    "the new link could not be verified against the saved download; partial file kept"
 
 enum { ST_QUEUED, ST_RUNNING, ST_PAUSED, ST_DONE, ST_FAILED };
 static const char *const k_state[] = { "queued", "running", "paused", "done", "failed" };
@@ -70,6 +71,9 @@ struct dl {
     int page_error;             /* the link gave a web page, not a file */
     int open;                   /* the user just gave this link: if it is a page, it is opened */
     int looked;                 /* a queued link was already looked at */
+    int replaced;               /* a replacement needs a read-only comparison before any writes */
+    int checking;               /* protected by g_lock */
+    http_conn_t *checking_conn; /* protected by g_lock */
     long long size;
     int ranges;
     char etag[128], lastmod[64];
@@ -79,6 +83,7 @@ struct dl {
     long long recv;             /* bytes received, written or not, for the speed */
     /* while it runs */
     int active, accepted, refused;
+    int rate_backoff;           /* largest 429 delay requested in this round, under g_lock */
     double speed, avg;
     volatile int stop;
     char werr[192];
@@ -217,7 +222,9 @@ static void save_queue_locked(void)
             jb_printf(&b, ",\"%s\":", k_opt[k].key);
             jb_str(&b, opt_of(d, k));
         }
-        jb_printf(&b, ",\"cert_error\":%d,\"page_error\":%d}", d->cert_error, d->page_error);
+        jb_printf(&b, ",\"cert_error\":%d,\"page_error\":%d,\"source\":", d->cert_error, d->page_error);
+        jb_str(&b, http_source_name(d->opts.source));
+        jb_printf(&b, ",\"replaced\":%d}", d->replaced);
         first = 0;
     }
     jb_printf(&b, "]}\n");
@@ -311,6 +318,22 @@ static void load_queue(void)
         d->cert_error = json_bool(item, "cert_error", 0);
         d->page_error = json_bool(item, "page_error", 0);
         for (int k = 0; k < 4; k++) json_str(item, k_opt[k].key, opt_of(d, k), k_opt[k].size);
+        char source[16];
+        json_str(item, "source", source, sizeof(source));
+        int mode = http_source_parse(source);
+        /* Recover cloud jobs written by the version that only stored provider headers. */
+        if (!source[0] && !d->insecure) {
+            if (!strcmp(d->opts.agent, "PS5DownloadManager pan.baidu.com")) mode = HTTP_BAIDU;
+            else if (!strcmp(d->opts.referer, "https://pan.quark.cn/")) mode = HTTP_QUARK;
+        }
+        if (mode > HTTP_WEB) {
+            if (!http_cloud_opts((http_source_t)mode, d->url, &d->opts)) {
+                memset(&d->opts, 0, sizeof(d->opts));
+                d->opts.source = (http_source_t)mode;
+            }
+            d->insecure = 0;
+        }
+        d->replaced = json_bool(item, "replaced", 0);
         json_str(item, "state", st, sizeof(st));
         d->state = ST_QUEUED;
         for (int k = 0; k < 5; k++)
@@ -449,7 +472,24 @@ static int work_segment(worker_t *w, int si, char *buf)
             d->page_error = 1;
             snprintf(info.error, sizeof(info.error), "%s", PAGE_MSG);
         }
-        if (c && d->ranges && (info.status != 206 || info.range_start != pos)) {
+        /* Even a valid 206 can belong to a newer file on another CDN node. */
+        if (c && d->ranges && info.status == 206 &&
+            (info.range_start != pos || info.range_end < pos || info.range_end > end ||
+             info.range_total != d->size ||
+             (info.length >= 0 && info.length != info.range_end - pos + 1) ||
+             (d->etag[0] && strcmp(d->etag, info.etag)) ||
+             (!d->etag[0] && d->lastmod[0] && strcmp(d->lastmod, info.last_modified)))) {
+            http_close(c);
+            pthread_mutex_lock(&g_lock);
+            if (!d->stop) {
+                snprintf(d->error, sizeof(d->error), "file or range changed during download; partial file kept");
+                d->stop = STOP_FATAL;
+            }
+            pthread_mutex_unlock(&g_lock);
+            release(d, si);
+            return 0;
+        }
+        if (c && d->ranges && info.status != 206) {
             http_close(c);
             c = NULL;
             ignored_range = 1;
@@ -461,8 +501,18 @@ static int work_segment(worker_t *w, int si, char *buf)
                 use_original = 1;
                 continue;
             }
-            int limit = ignored_range || info.status == 403 || info.status == 429 || info.status == 503 ||
-                        info.status == 509;
+            if (info.status == 429) {
+                int delay = info.retry_after_s > 0 ? info.retry_after_s : 5;
+                pthread_mutex_lock(&g_lock);
+                if (delay > d->rate_backoff) d->rate_backoff = delay;
+                d->refused++;
+                snprintf(d->werr, sizeof(d->werr), "%s", info.error);
+                pthread_mutex_unlock(&g_lock);
+                log_line("dl %d: connection %d rate limited; the next round waits for at least %d s", d->id, w->idx + 1, delay);
+                release(d, si);
+                return 0;
+            }
+            int limit = ignored_range || info.status == 403 || info.status == 503 || info.status == 509;
             pthread_mutex_lock(&g_lock);
             int others = d->active;
             pthread_mutex_unlock(&g_lock);
@@ -600,7 +650,7 @@ static int fail_locked(dl_t *d, const char *msg, int cert, char *name, size_t n)
 {
     int open = d->open && d->page_error && g_open_page;
     d->state = ST_FAILED;
-    snprintf(d->error, sizeof(d->error), "%s", msg);
+    if (msg != d->error) snprintf(d->error, sizeof(d->error), "%s", msg);
     d->cert_error = cert;
     d->speed = 0;
     d->open = 0;
@@ -692,14 +742,18 @@ static void finish_stopped(dl_t *d, int stop)
  * which a site's page link leads to: another place each time, so it is looked up at every start. 0 on an error. */
 static int probe(const char *url, int insecure, const http_opts_t *opts, char *link, char *final_url, http_info_t *info)
 {
-    char err[192];
-    int tb = tb_file_link(url, link, HTTP_URL_MAX, err, sizeof(err));
-    if (tb < 0) {
-        memset(info, 0, sizeof(*info));
-        snprintf(info->error, sizeof(info->error), "%s", err);
-        return 0;
+    if (!opts || opts->source == HTTP_WEB) {
+        char err[192];
+        int tb = tb_file_link(url, link, HTTP_URL_MAX, err, sizeof(err));
+        if (tb < 0) {
+            memset(info, 0, sizeof(*info));
+            snprintf(info->error, sizeof(info->error), "%s", err);
+            return 0;
+        }
+        if (!tb && !resolve_link(url, insecure, opts, link, HTTP_URL_MAX)) snprintf(link, HTTP_URL_MAX, "%s", url);
+    } else {
+        snprintf(link, HTTP_URL_MAX, "%s", url);
     }
-    if (!tb && !resolve_link(url, insecure, opts, link, HTTP_URL_MAX)) snprintf(link, HTTP_URL_MAX, "%s", url);
     http_conn_t *c = http_get(link, 0, 0, insecure, opts, url, info, final_url, HTTP_URL_MAX);
     if (!c) return 0;
     if (!info->typed && info->status == 200) {
@@ -709,6 +763,57 @@ static int probe(const char *url, int insecure, const http_opts_t *opts, char *l
     }
     http_close(c);
     return 1;
+}
+
+static int compare_replacement(dl_t *d, const char *part, const http_info_t *probe_info)
+{
+    const size_t chunk = 64 * 1024;
+    unsigned char *data = malloc(2 * chunk);
+    int fd = open(part, O_RDONLY | O_NOFOLLOW);
+    struct stat st;
+    int ok = data && fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    pthread_mutex_lock(&g_lock);
+    d->checking = 1;
+    pthread_mutex_unlock(&g_lock);
+    for (int i = 0; ok && i < d->nseg && !d->stop; ++i) {
+        const seg_t *s = &d->seg[i];
+        long long pos = s->start;
+        if (pos < 0 || s->pos < pos || s->pos > st.st_size || s->pos > probe_info->range_total) {
+            ok = 0;
+            break;
+        }
+        if (pos == s->pos) continue;
+        http_info_t info;
+        http_conn_t *c = http_get(d->final_url, pos, s->pos - 1, d->insecure, &d->opts, d->url, &info, NULL, 0);
+        if (!c) { ok = 0; break; }
+        pthread_mutex_lock(&g_lock);
+        d->checking_conn = c;
+        pthread_mutex_unlock(&g_lock);
+        ok = !info.page && info.status == 206 && info.range_start == pos &&
+             info.range_end == s->pos - 1 && info.range_total == probe_info->range_total &&
+             (!probe_info->etag[0] || !strcmp(probe_info->etag, info.etag)) &&
+             (probe_info->etag[0] || !probe_info->last_modified[0] ||
+              !strcmp(probe_info->last_modified, info.last_modified));
+        while (ok && pos < s->pos && !d->stop) {
+            long long left = s->pos - pos;
+            size_t n = left < (long long)chunk ? (size_t)left : chunk;
+            int got = http_read(c, data, n);
+            if (got > 0) pace(d, got);
+            if (got <= 0 || pread(fd, data + chunk, (size_t)got, (off_t)pos) != got ||
+                memcmp(data, data + chunk, (size_t)got)) ok = 0;
+            else pos += got;
+        }
+        pthread_mutex_lock(&g_lock);
+        d->checking_conn = NULL;
+        pthread_mutex_unlock(&g_lock);
+        http_close(c);
+    }
+    pthread_mutex_lock(&g_lock);
+    d->checking = 0;
+    pthread_mutex_unlock(&g_lock);
+    if (fd >= 0) close(fd);
+    free(data);
+    return ok && !d->stop;
 }
 
 /* A link given while another download runs is looked at right away, so that a page opens without waiting in line */
@@ -802,6 +907,13 @@ static void run(dl_t *d)
     }
 
     d->open = 0;
+    /* A ticket can expire while waiting in the queue and return a 200 error body. */
+    if (d->opts.source == HTTP_BAIDU && d->size > 0 &&
+        (!ranges || info.range_start != 0 || info.range_end != 0 || size != d->size)) {
+        if (d->stop) finish_stopped(d, d->stop);
+        else fail(d, "Baidu file size or range changed; renew the link to the same file", 0);
+        return;
+    }
     /* 2. Name, and whether what is on disk can be kept */
     if (!d->name[0]) {
         char wanted[256];
@@ -813,15 +925,32 @@ static void run(dl_t *d)
     }
     char part[FS_PATH_MAX + 300];
     part_path(d, part, sizeof(part), ".part");
+    /* A refreshed Baidu ticket may omit or change the original validator. */
+    int verify_saved = d->replaced || (d->opts.source == HTTP_BAIDU && d->done > 0 &&
+                        (!d->etag[0] || !strncmp(d->etag, "W/", 2) || strcmp(d->etag, info.etag)));
+    if (verify_saved && (d->done > 0 || exists(part))) {
+        struct stat saved;
+        int empty = d->done == 0 && lstat(part, &saved) == 0 && S_ISREG(saved.st_mode) && saved.st_size == 0;
+        if (!empty && (!d->nseg || !ranges || d->size != size || !compare_replacement(d, part, &info))) {
+            if (d->stop) finish_stopped(d, d->stop);
+            else fail(d, RELINK_MSG, 0);
+            return;
+        }
+    }
     const char *why = NULL;
     pthread_mutex_lock(&g_lock);
     if (d->nseg > 0) {
         if (!exists(part)) why = "the temporary file is gone";
         else if (!ranges) why = "the server cannot resume";
         else if (d->size != size) why = "the file size changed on the server";
-        else if (d->etag[0] && info.etag[0] && strcmp(d->etag, info.etag)) why = "the file changed on the server (ETag)";
-        else if (!d->etag[0] && d->lastmod[0] && info.last_modified[0] && strcmp(d->lastmod, info.last_modified))
+        else if (!verify_saved && d->etag[0] && info.etag[0] && strcmp(d->etag, info.etag)) why = "the file changed on the server (ETag)";
+        else if (!verify_saved && !d->etag[0] && d->lastmod[0] && info.last_modified[0] && strcmp(d->lastmod, info.last_modified))
             why = "the file changed on the server (Last-Modified)";
+    }
+    if (why && verify_saved) {
+        pthread_mutex_unlock(&g_lock);
+        fail(d, RELINK_MSG, 0);
+        return;
     }
     int restart = d->nseg == 0 || why;
     if (restart) {
@@ -847,7 +976,7 @@ static void run(dl_t *d)
         return;
     }
 
-    d->fd = open(part, O_RDWR | O_CREAT | (restart ? O_TRUNC : 0), 0666);
+    d->fd = open(part, O_RDWR | O_NOFOLLOW | (restart ? O_CREAT | O_TRUNC : 0), 0666);
     if (d->fd < 0) {
         snprintf(msg, sizeof(msg), "cannot create the file (%s)", strerror(errno));
         fail(d, msg, 0);
@@ -870,7 +999,7 @@ static void run(dl_t *d)
         d->nseg = n;
     }
     for (int i = 0; i < d->nseg; i++) d->seg[i].owner = -1;
-    d->accepted = d->refused = 0;
+    d->accepted = d->refused = d->rate_backoff = 0;
     d->werr[0] = 0;
     pthread_mutex_unlock(&g_lock);
     save_part(d);
@@ -941,20 +1070,23 @@ static void run(dl_t *d)
         pthread_mutex_lock(&g_lock);
         int complete = complete_locked(d);
         int accepted = d->accepted;
+        int rate_backoff = d->rate_backoff;
+        d->rate_backoff = 0;
         pthread_mutex_unlock(&g_lock);
         if (complete || d->stop) break;
         rounds_idle = d->done > round_start_done ? 0 : rounds_idle + 1;
         /* A link the site gives at each start lasts some hours (TorBox: 3): a new one is asked for */
-        if (rounds_idle && refreshed < MAX_REFRESH && strcmp(d->url, d->link) && refresh_link(d)) {
+        if (!rate_backoff && rounds_idle && refreshed < MAX_REFRESH && strcmp(d->url, d->link) && refresh_link(d)) {
             refreshed++;
             rounds_idle = 0;
         }
         if (rounds_idle >= MAX_ROUNDS) break;
-        nworkers = ranges ? (accepted > 0 ? accepted : 1) : 1;
+        if (rate_backoff > 120) break;  /* Long provider backoffs are left for a later retry. */
+        nworkers = ranges && !rate_backoff && accepted > 0 ? accepted : 1;
         if (nworkers > d->conns) nworkers = d->conns;
         log_line("dl %d: round ended with work left (%s); again with %d connection(s)", d->id,
                  d->werr[0] ? d->werr : "no error", nworkers);
-        backoff(d, rounds_idle ? 5 : 1);
+        backoff(d, rate_backoff ? rate_backoff : rounds_idle ? 5 : 1);
     }
 
     /* 5. The outcome */
@@ -1100,7 +1232,10 @@ int dl_init(const char *state_dir)
 void dl_stop(void)
 {
     pthread_mutex_lock(&g_lock);
-    if (g_runner_dl) g_runner_dl->stop = STOP_SHUTDOWN;
+    if (g_runner_dl) {
+        g_runner_dl->stop = STOP_SHUTDOWN;
+        if (g_runner_dl->checking_conn) http_abort(g_runner_dl->checking_conn);
+    }
     pthread_mutex_unlock(&g_lock);
     if (!g_running) return;
     g_running = 0;
@@ -1118,8 +1253,8 @@ void dl_stop(void)
     pthread_mutex_unlock(&g_lock);
 }
 
-int dl_add(const char *url, const char *dir, const char *name, int conns, int insecure, const http_opts_t *opts, char *err,
-           size_t errn)
+static int queue_download(const char *url, const char *dir, const char *name, int conns, int insecure, const http_opts_t *opts, char *err,
+           size_t errn, long long listed_size)
 {
     char resolved[FS_PATH_MAX], where[300];
     struct stat st;
@@ -1163,8 +1298,8 @@ int dl_add(const char *url, const char *dir, const char *name, int conns, int in
     d->conns = conns;
     d->insecure = insecure;
     d->state = ST_QUEUED;
-    d->open = 1;
-    d->size = -1;
+    d->open = d->opts.source == HTTP_WEB;
+    d->size = listed_size;
     d->fd = -1;
     int id = d->id;
     g_dirty = 1;
@@ -1175,6 +1310,23 @@ int dl_add(const char *url, const char *dir, const char *name, int conns, int in
     return id;
 }
 
+int dl_add(const char *url, const char *dir, const char *name, int conns, int insecure, const http_opts_t *opts, char *err,
+           size_t errn)
+{
+    return queue_download(url, dir, name, conns, insecure, opts, err, errn, -1);
+}
+
+int dl_add_cloud(http_source_t source, const char *url, const char *dir, const char *name, int conns,
+                 long long listed_size, char *err, size_t errn)
+{
+    http_opts_t opts;
+    if (!http_cloud_opts(source, url, &opts)) {
+        snprintf(err, errn, "use a valid link for this source without account credentials");
+        return 0;
+    }
+    return queue_download(url, dir, name, conns, 0, &opts, err, errn, listed_size);
+}
+
 int dl_pause(int id)
 {
     int ok = 0;
@@ -1182,6 +1334,7 @@ int dl_pause(int id)
     dl_t *d = find(id);
     if (d && d->state == ST_RUNNING) {
         d->stop = STOP_PAUSE;
+        if (d->checking_conn) http_abort(d->checking_conn);
         ok = 1;
     } else if (d && d->state == ST_QUEUED) {
         d->state = ST_PAUSED;
@@ -1210,9 +1363,9 @@ int dl_retry(int id, int insecure)
     pthread_mutex_lock(&g_lock);
     dl_t *d = find(id);
     if (d && (d->state == ST_FAILED || d->state == ST_PAUSED)) {
-        if (insecure >= 0) d->insecure = insecure;
+        if (insecure >= 0 && d->opts.source == HTTP_WEB) d->insecure = insecure;
         d->state = ST_QUEUED;
-        d->open = 1;
+        d->open = d->opts.source == HTTP_WEB;
         d->looked = 0;
         d->error[0] = 0;
         d->cert_error = 0;
@@ -1238,11 +1391,19 @@ int dl_set_url(int id, const char *url, const http_opts_t *opts, int open, char 
     dl_t *d = find(id);
     int ok = d && (d->state == ST_FAILED || d->state == ST_PAUSED);
     if (ok) {
-        if (opts) d->opts = *opts;
+        if (d->opts.source != HTTP_WEB) {
+            if ((opts && (opts->cookie[0] || opts->auth[0])) || !http_cloud_opts(d->opts.source, url, &d->opts)) {
+                pthread_mutex_unlock(&g_lock);
+                snprintf(err, errn, "use a valid link for this source without account credentials");
+                return 0;
+            }
+            d->insecure = 0;
+        } else if (opts) d->opts = *opts;
         else if (!http_same_site(d->url, url)) memset(&d->opts, 0, sizeof(d->opts));
         snprintf(d->url, sizeof(d->url), "%s", url);
+        d->replaced = 1;
         d->state = ST_QUEUED;
-        d->open = open;
+        d->open = open && d->opts.source == HTTP_WEB;
         d->looked = 0;
         d->error[0] = 0;
         d->cert_error = 0;
@@ -1297,6 +1458,7 @@ int dl_remove(int id)
     }
     if (d->state == ST_RUNNING) {
         d->stop = STOP_CANCEL;  /* the runner deletes the files and frees the entry */
+        if (d->checking_conn) http_abort(d->checking_conn);
         pthread_mutex_unlock(&g_lock);
         log_line("dl %d: cancel asked", id);
         return 1;
@@ -1339,6 +1501,8 @@ void dl_state_json(jb_t *b)
                   d->state == ST_RUNNING ? d->active : 0, d->accepted, d->refused, d->ranges ? "true" : "false",
                   d->insecure ? "true" : "false", d->cert_error ? "true" : "false", d->state == ST_FAILED && d->page_error ? "true" : "false");
         jb_str(b, d->state == ST_FAILED ? d->error : "");
+        jb_printf(b, ",\"checking\":%s,\"source\":", d->checking ? "true" : "false");
+        jb_str(b, http_source_name(d->opts.source));
         jb_printf(b, "}");
         first = 0;
     }

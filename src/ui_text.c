@@ -5,10 +5,10 @@ int sceSystemServiceParamGetInt(int param_id, int *value);
 #define SYSTEM_PARAM_LANG 1
 #endif
 
-enum { LANG_EN, LANG_PT, LANG_ES, LANG_FR, LANG_DE, LANG_RU, LANG_JA, LANG_COUNT };
+enum { LANG_EN, LANG_PT, LANG_ES, LANG_FR, LANG_DE, LANG_RU, LANG_JA, LANG_ZH, LANG_COUNT };
 
-/* The same languages as OmniPad */
-static const char *const k_codes[LANG_COUNT] = { "en", "pt", "es", "fr", "de", "ru", "ja" };
+/* The same languages as OmniPad, plus Simplified Chinese */
+static const char *const k_codes[LANG_COUNT] = { "en", "pt", "es", "fr", "de", "ru", "ja", "zh" };
 
 static const char *const k_text[LANG_COUNT][UI_COUNT] = {
     [LANG_EN] = {
@@ -123,6 +123,22 @@ static const char *const k_text[LANG_COUNT][UI_COUNT] = {
         [UI_STOPPED] = "PS5 Download Manager を停止しました",
         [UI_CRASH] = "PS5 Download Manager はエラーで停止しました (シグナル %d)。ログ: /data/ps5dm/ps5dm.txt",
     },
+    [LANG_ZH] = {
+        [UI_RUNNING] = "PS5 下载管理器 %s 已启动，可从「媒体」打开。",
+        [UI_RUNNING_IP] = "PS5 下载管理器 %s 已启动。请从「媒体」打开，或访问 http://%s:%d",
+        [UI_DL_STARTED] = "正在下载：%s",
+        [UI_DL_DONE] = "下载完成：%s",
+        [UI_DL_FAILED] = "下载失败：%s。请在下载器查看原因。",
+        [UI_EXTRACT_DONE] = "解压完成：%s",
+        [UI_EXTRACT_FAILED] = "解压失败：%s。请在下载器查看原因。",
+        [UI_PKG_DONE] = "安装完成：%s",
+        [UI_PKG_FAILED] = "安装失败：%s。请在下载器查看原因。",
+        [UI_CATCH_ADDED] = "已找到链接并加入下载队列：%s",
+        [UI_UPDATING] = "正在将 PS5 下载管理器更新至 %s",
+        [UI_UPDATE_MANUAL] = "PS5 下载管理器 %s 已下载，请使用载荷工具发送 /data/ps5dm/update/PS5-Download-Manager.elf",
+        [UI_STOPPED] = "PS5 下载管理器已停止。",
+        [UI_CRASH] = "PS5 下载管理器异常退出（信号 %d）。日志：/data/ps5dm/ps5dm.txt",
+    },
 };
 
 #ifdef __PROSPERO__
@@ -136,6 +152,7 @@ static int lang_of_system(int system_lang)
     case 4: return LANG_DE;
     case 7: case 17: return LANG_PT;  /* Portugal, Brazil */
     case 8: return LANG_RU;
+    case 10: case 11: return LANG_ZH;  /* Traditional, Simplified Chinese */
     default: return LANG_EN;
     }
 }
@@ -143,14 +160,15 @@ static int lang_of_system(int system_lang)
 
 static int console_lang(void)
 {
-    static int lang = -1;
 #ifdef __PROSPERO__
+    static int lang = -1;
+    if (lang >= 0) return lang;
     int system_lang;
-    if (lang < 0) lang = sceSystemServiceParamGetInt(SYSTEM_PARAM_LANG, &system_lang) == 0 ? lang_of_system(system_lang) : LANG_EN;
-#else
-    if (lang < 0) lang = LANG_EN;
-#endif
+    lang = sceSystemServiceParamGetInt(SYSTEM_PARAM_LANG, &system_lang) == 0 ? lang_of_system(system_lang) : LANG_EN;
     return lang;
+#else
+    return LANG_EN;
+#endif
 }
 
 const char *ui_text(ui_msg_t msg)

@@ -247,6 +247,8 @@ body.has-job .upd-toast { transform: translate(-50%, 60px); }
 .dl:first-child { border-top: 0; padding-top: 0; }
 .dl:last-child { padding-bottom: 0; }
 #tb-list .dl:last-child { padding-bottom: 18px; }
+.dl-more[open] .btn { margin: 3px; }
+.dl-more summary { cursor: pointer; }
 #tb-card summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 #tb-card[open] summary { margin-bottom: 12px; }
 #tb-list:not(:empty) + #dl-list .dl:first-child { border-top: 1px solid var(--line); padding-top: 18px; }
@@ -834,7 +836,7 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
         </svg>
       </div>
       <div class="title-wrap">
-        <h1>PS5 Download Manager<span class="ver" id="ver"></span></h1>
+        <h1><span data-t="app_name">PS5 Download Manager</span><span class="ver" id="ver"></span></h1>
         <label class="theme"><span data-t="theme"></span>
           <select id="theme">
             <option value="horizonte">Horizonte</option>
@@ -847,7 +849,7 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
       </div>
     </div>
 
-    <nav aria-label="Primary">
+    <nav aria-label="Primary" data-t-label="primary_nav">
       <button id="tab-dl" class="sel" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
         <span data-t="tab_downloads"></span>
@@ -871,9 +873,9 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
     </nav>
 
     <div class="head-right">
-      <button id="support" class="support-btn" type="button" aria-label="Support"><span aria-hidden="true">♥</span> <span data-t="support_btn"></span></button>
-      <select id="lang" class="lang-sel" aria-label="Language">
-        <option value="en">EN</option><option value="pt">PT</option><option value="es">ES</option><option value="fr">FR</option><option value="de">DE</option><option value="ru">RU</option><option value="ja">JA</option>
+      <button id="support" class="support-btn" type="button" aria-label="Support" data-t-label="support_btn"><span aria-hidden="true">♥</span> <span data-t="support_btn"></span></button>
+      <select id="lang" class="lang-sel" aria-label="Language" data-t-label="language_picker">
+        <option value="zh" lang="zh-Hans">简体中文</option><option value="en">EN</option><option value="pt">PT</option><option value="es">ES</option><option value="fr">FR</option><option value="de">DE</option><option value="ru">RU</option><option value="ja">JA</option>
       </select>
     </div>
   </div>
@@ -908,8 +910,45 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
       <div class="dl-side" id="dl-side">
         <div class="card" id="new-card">
           <h2 data-t="new_download"></h2>
-          <label for="url" data-t="link"></label>
-          <textarea id="url" rows="1" spellcheck="false" autocomplete="off" placeholder="https://vik1ngf1le.online/f/xxxxxx"></textarea>
+          <label for="source" data-t="source"></label>
+          <select id="source">
+            <option value="link" data-t="source_link"></option>
+            <option value="baidu" data-t="source_baidu">Baidu Netdisk</option>
+            <option value="baidu-account" data-t="source_baidu_account"></option>
+            <option value="quark" data-t="source_quark">Quark Drive</option>
+            <option value="relay" data-t="source_relay"></option>
+          </select>
+          <label for="url" id="url-label" data-t="link"></label>
+          <textarea id="url" rows="1" spellcheck="false" autocomplete="off" aria-describedby="cloud-hint" placeholder="https://vik1ngf1le.online/f/xxxxxx"></textarea>
+          <p class="msg" id="cloud-hint" hidden></p>
+          <div id="cloud-file" hidden>
+            <label for="cloud-name" data-t="cloud_name"></label>
+            <input id="cloud-name" type="text" autocomplete="off" maxlength="255">
+          </div>
+          <div id="baidu-share" hidden>
+            <div id="baidu-share-code">
+              <label for="baidu-code" data-t="baidu_code"></label>
+              <input id="baidu-code" type="text" autocomplete="off" maxlength="4" spellcheck="false">
+            </div>
+            <div id="baidu-account-setup" hidden>
+              <label for="baidu-key">App Key</label>
+              <input id="baidu-key" type="text" autocomplete="off" maxlength="126" spellcheck="false">
+              <label for="baidu-secret">App Secret</label>
+              <input id="baidu-secret" type="password" autocomplete="off" maxlength="254">
+            </div>
+            <div id="baidu-oauth-device" hidden>
+              <p><a href="https://openapi.baidu.com/device" target="_blank" rel="noopener" data-t="baidu_oauth_open"></a></p>
+              <strong id="baidu-user-code"></strong>
+              <div id="baidu-oauth-qr" class="qr" aria-hidden="true"></div>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="btn" id="baidu-login" data-t="baidu_sign_in"></button>
+              <button class="btn" id="baidu-close" data-t="baidu_disconnect" hidden></button>
+            </div>
+            <p class="msg" id="baidu-status" aria-live="polite" hidden></p>
+            <img id="baidu-qr" width="180" height="180" data-t-alt="baidu_qr_alt" hidden>
+            <div id="baidu-files"></div>
+          </div>
           <label class="check" id="use-tb-row" hidden><input type="checkbox" id="use-tb"><span data-t="tb_use"></span></label>
           <label data-t="folder"></label>
           <div class="row"><div class="folder grow" id="dl-folder"></div><button class="btn" id="pick-folder" data-t="choose"></button></div>
@@ -1141,6 +1180,60 @@ const I18N = {
     tab_saved: "Saved", save_later: "Save for later", save_later_t: "Save for later", save_later_text: "The link goes to the Saved tab. Add a description so you know what it is.", saved_new: "Save a link", saved_note: "Description", saved_add: "Save", saved_list: "Saved links", saved_hint: "Download uses the folder and connections picked on the Downloads tab.", saved_empty: "No saved links. Save one here or with Save for later on the Downloads tab.", saved_ok: "Saved. It is in the Saved tab.", saved_bad: "Only one http, https or magnet link can be saved.", saved_sent: "Sent to Downloads, into {folder}.", saved_badge: "Downloaded", saved_added: "saved {date}", saved_when: "downloaded {date}", saved_edit: "Edit", saved_edit_t: "Edit saved link", saved_del: "Delete", saved_del_t: "Delete this link?", saved_del_text: "It leaves the list. This cannot be undone.",
     upd_now: "Update", upd_available: "Version {version} is available", upd_downloading: "Downloading version {version}… {pct}", upd_launching: "Starting version {version}. The page comes back in a few seconds.", upd_manual: "Version {version} is downloaded, but your loader cannot start it. Send /data/ps5dm/update/PS5-Download-Manager.elf with your loader.", upd_error: "Version {version} was not installed: {error}", upd_now_t: "Update to {version}?", upd_now_text: "PS5 Download Manager downloads the new version from GitHub and restarts. The page comes back in a few seconds.", 
     upd_busy: "Wait for the downloads, extractions and installs to finish, then update.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Main navigation",
+    language_picker: "Language",
+    log: "Log",
+    refresh: "Refresh",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Source",
+    source_link: "Web link",
+    source_relay: "Cloud file via local bridge",
+    cloud_baidu: "Paste a Baidu share URL or an authorised temporary file link.",
+    source_baidu_account: "My Baidu files",
+    'cloud_baidu-account': "Save the shared file to your Baidu drive. Sign in with your Open Platform application to let the PS5 browse and download it.",
+    baidu_oauth_open: "Open Baidu device authorization",
+    baidu_oauth_waiting: "Scan to open Baidu on your phone and enter the displayed code.",
+    baidu_oauth_client: "Enter your own Baidu Open Platform App Key and App Secret.",
+    baidu_oauth_local: "Open the download manager directly on the PS5 to enter the App Key and App Secret.",
+    baidu_account_browse: "Browse my files",
+    baidu_code: "Access code",
+    baidu_sign_in: "Sign in to Baidu",
+    baidu_disconnect: "Disconnect",
+    baidu_qr_alt: "Baidu sign-in QR code",
+    baidu_login: "Scan a Baidu sign-in code first.",
+    baidu_loading: "Working…",
+    baidu_waiting: "Scan with the Baidu Netdisk app and confirm on your phone.",
+    baidu_scanned: "Scanned. Confirm on your phone.",
+    baidu_connected: "Baidu connected on this PS5.",
+    baidu_expired: "The code expired. Sign in again for a new code.",
+    baidu_browse: "List share files",
+    baidu_busy: "A Baidu request or sign-in is already running. Wait and try again.",
+    baidu_network: "The PS5 could not reach Baidu. Try again.",
+    baidu_provider: "Baidu returned an unexpected response.",
+    baidu_auth_failed: "The scan did not produce a verified Baidu session. Sign in again.",
+    baidu_verification: "Baidu requires additional verification in its app or website.",
+    baidu_download_verification: "Baidu requires verification to issue the download link (9019). Check for a prompt in the Baidu Netdisk app.",
+    baidu_share_failed: "Baidu denied access. Check the share and access code.",
+    baidu_share_denied: "Baidu rejected this share link or its access code.",
+    baidu_direct_unavailable: "Baidu did not return an independently usable file link. No download was queued.",
+    baidu_select: "Choose a file or folder from the current share.",
+    baidu_link_invalid: "Enter a Baidu share URL and its four-character access code.",
+    baidu_empty: "No files on this page.",
+    baidu_root: "Share root",
+    baidu_prev: "Previous",
+    baidu_next: "Next",
+    baidu_batch: "Download selected ({count})",
+    baidu_added: "Added {count} file(s).",
+    baidu_partial: "Added {count} file(s). The next file could not be queued.",
+    cloud_quark: "Paste an authorised HTTPS file link from Quark Drive. A share or folder page cannot be downloaded as a file.",
+    cloud_relay: "Paste the file ticket from tools/cloud_file.py. Keep the bridge running until the download completes.",
+    cloud_link: "Use an HTTPS file link from the selected drive.",
+    cloud_secret: "Use a temporary file link without an account token or session cookie.",
+    cloud_name: "File name (optional)",
+    dl_more: "More",
+    checking_link: "Checking saved bytes",
     lang_name: "English",
   },
   pt: {
@@ -1233,6 +1326,60 @@ const I18N = {
     tab_saved: "Salvos", save_later: "Salvar pra depois", save_later_t: "Salvar pra depois", save_later_text: "O link vai para a aba Salvos. Escreva uma descrição pra saber o que é.", saved_new: "Salvar um link", saved_note: "Descrição", saved_add: "Salvar", saved_list: "Links salvos", saved_hint: "Baixar usa a pasta e as conexões escolhidas na aba Downloads.", saved_empty: "Nenhum link salvo. Salve aqui ou com Salvar pra depois na aba Downloads.", saved_ok: "Salvo. Está na aba Salvos.", saved_bad: "Só dá pra salvar um link http, https ou magnet.", saved_sent: "Enviado para Downloads, na pasta {folder}.", saved_badge: "Baixado", saved_added: "salvo em {date}", saved_when: "baixado em {date}", saved_edit: "Editar", saved_edit_t: "Editar link salvo", saved_del: "Excluir", saved_del_t: "Excluir este link?", saved_del_text: "Ele sai da lista. Isso não pode ser desfeito.",
     upd_now: "Atualizar", upd_available: "Nova versão {version} disponível", upd_downloading: "Baixando a versão {version}… {pct}", upd_launching: "Iniciando a versão {version}. A página volta em alguns segundos.", upd_manual: "A versão {version} foi baixada, mas o seu loader não consegue iniciá-la. Envie /data/ps5dm/update/PS5-Download-Manager.elf pelo seu loader.", upd_error: "A versão {version} não foi instalada: {error}", upd_now_t: "Atualizar para a {version}?", upd_now_text: "O PS5 Download Manager baixa a versão nova do GitHub e reinicia. A página volta em alguns segundos.", 
     upd_busy: "Espere os downloads, as extrações e as instalações terminarem e atualize.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Navegação principal",
+    language_picker: "Idioma",
+    log: "Log",
+    refresh: "Atualizar",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Origem",
+    source_link: "Link da web",
+    source_relay: "Arquivo na nuvem via ponte local",
+    cloud_baidu: "Cole um link de compartilhamento do Baidu ou um link temporário autorizado.",
+    source_baidu_account: "Meus arquivos do Baidu",
+    'cloud_baidu-account': "Salve o arquivo compartilhado no seu drive. Use seu aplicativo da plataforma Baidu para autorizar este PS5.",
+    baidu_oauth_open: "Abrir autorização do dispositivo Baidu",
+    baidu_oauth_waiting: "Leia o QR no celular e digite o código exibido.",
+    baidu_oauth_client: "Informe a chave e o segredo do seu aplicativo da plataforma Baidu.",
+    baidu_oauth_local: "Abra o gerenciador diretamente no PS5 para informar a chave e o segredo do aplicativo.",
+    baidu_account_browse: "Listar meus arquivos",
+    baidu_code: "Código de acesso",
+    baidu_sign_in: "Entrar no Baidu",
+    baidu_disconnect: "Desconectar",
+    baidu_qr_alt: "Código QR de acesso ao Baidu",
+    baidu_login: "Leia primeiro o código de acesso ao Baidu.",
+    baidu_loading: "Processando…",
+    baidu_waiting: "Leia o código com o app Baidu Netdisk e confirme no celular.",
+    baidu_scanned: "Código lido. Confirme no celular.",
+    baidu_connected: "Baidu conectado neste PS5.",
+    baidu_expired: "O código expirou. Entre novamente para gerar outro.",
+    baidu_browse: "Listar arquivos compartilhados",
+    baidu_busy: "Já há uma solicitação ou sessão do Baidu em andamento. Aguarde e tente novamente.",
+    baidu_network: "O PS5 não conseguiu acessar o Baidu. Tente novamente.",
+    baidu_provider: "O Baidu retornou uma resposta inesperada.",
+    baidu_auth_failed: "A leitura não gerou uma sessão verificada. Entre novamente.",
+    baidu_verification: "O Baidu exige verificação adicional no app ou site.",
+    baidu_download_verification: "O Baidu exige verificação para gerar o link (9019). Confira se há um aviso no app Baidu Netdisk.",
+    baidu_share_failed: "O Baidu negou o acesso. Verifique o link e o código.",
+    baidu_share_denied: "O Baidu recusou o link ou o código de acesso.",
+    baidu_direct_unavailable: "O Baidu não forneceu um link direto utilizável. Nenhum download foi iniciado.",
+    baidu_select: "Escolha um arquivo ou uma pasta do compartilhamento atual.",
+    baidu_link_invalid: "Digite um link Baidu e o código de acesso de quatro caracteres.",
+    baidu_empty: "Nenhum arquivo nesta página.",
+    baidu_root: "Raiz",
+    baidu_prev: "Anterior",
+    baidu_next: "Próxima",
+    baidu_batch: "Baixar selecionados ({count})",
+    baidu_added: "{count} arquivo(s) adicionado(s).",
+    baidu_partial: "{count} arquivo(s) adicionado(s). Não foi possível adicionar o próximo.",
+    cloud_quark: "Cole um link HTTPS autorizado do Quark Drive. Links de compartilhamento ou pasta não são arquivos.",
+    cloud_relay: "Cole o link de tools/cloud_file.py. Mantenha a ponte em execução até o fim do download.",
+    cloud_link: "Use um link HTTPS de arquivo do drive selecionado.",
+    cloud_secret: "Use um link temporário sem token de conta nem cookie de sessão.",
+    cloud_name: "Nome do arquivo (opcional)",
+    dl_more: "Mais",
+    checking_link: "Verificando os dados salvos",
     lang_name: "Português",
   },
   es: {
@@ -1325,6 +1472,60 @@ const I18N = {
     tab_saved: "Guardados", save_later: "Guardar para después", save_later_t: "Guardar para después", save_later_text: "El enlace va a la pestaña Guardados. Escribe una descripción para saber qué es.", saved_new: "Guardar un enlace", saved_note: "Descripción", saved_add: "Guardar", saved_list: "Enlaces guardados", saved_hint: "Descargar usa la carpeta y las conexiones elegidas en la pestaña Descargas.", saved_empty: "No hay enlaces guardados. Guarda uno aquí o con Guardar para después en la pestaña Descargas.", saved_ok: "Guardado. Está en la pestaña Guardados.", saved_bad: "Solo se puede guardar un enlace http, https o magnet.", saved_sent: "Enviado a Descargas, en la carpeta {folder}.", saved_badge: "Descargado", saved_added: "guardado el {date}", saved_when: "descargado el {date}", saved_edit: "Editar", saved_edit_t: "Editar enlace guardado", saved_del: "Eliminar", saved_del_t: "¿Eliminar este enlace?", saved_del_text: "Sale de la lista. Esto no se puede deshacer.",
     upd_now: "Actualizar", upd_available: "Nueva versión {version} disponible", upd_downloading: "Descargando la versión {version}… {pct}", upd_launching: "Iniciando la versión {version}. La página vuelve en unos segundos.", upd_manual: "La versión {version} se descargó, pero tu loader no puede iniciarla. Envía /data/ps5dm/update/PS5-Download-Manager.elf con tu loader.", upd_error: "La versión {version} no se instaló: {error}", upd_now_t: "¿Actualizar a la {version}?", upd_now_text: "PS5 Download Manager descarga la versión nueva de GitHub y se reinicia. La página vuelve en unos segundos.", 
     upd_busy: "Espera a que terminen las descargas, extracciones e instalaciones y actualiza.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Navegación principal",
+    language_picker: "Idioma",
+    log: "Registro",
+    refresh: "Actualizar",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Origen",
+    source_link: "Enlace web",
+    source_relay: "Archivo en la nube por puente local",
+    cloud_baidu: "Pega un enlace compartido de Baidu o un enlace directo temporal autorizado.",
+    source_baidu_account: "Mis archivos de Baidu",
+    'cloud_baidu-account': "Guarda el archivo compartido en tu unidad de Baidu. Inicia sesión con tu aplicación de la plataforma abierta para que la PS5 pueda verlo y descargarlo.",
+    baidu_oauth_open: "Abrir autorización de dispositivo Baidu",
+    baidu_oauth_waiting: "Escanea el QR con el móvil e introduce el código mostrado.",
+    baidu_oauth_client: "Introduce el App Key y App Secret de tu propia aplicación de Baidu Open Platform.",
+    baidu_oauth_local: "Abre el gestor directamente en la PS5 para introducir App Key y App Secret.",
+    baidu_account_browse: "Explorar mis archivos",
+    baidu_code: "Código de acceso",
+    baidu_sign_in: "Iniciar sesión en Baidu",
+    baidu_disconnect: "Desconectar",
+    baidu_qr_alt: "Código QR de inicio de sesión en Baidu",
+    baidu_login: "Escanea primero un código de acceso de Baidu.",
+    baidu_loading: "Procesando…",
+    baidu_waiting: "Escanea con la app Baidu Netdisk y confirma en tu móvil.",
+    baidu_scanned: "Escaneado. Confirma en tu móvil.",
+    baidu_connected: "Baidu conectado en esta PS5.",
+    baidu_expired: "El código ha caducado. Vuelve a iniciar sesión para obtener otro.",
+    baidu_browse: "Listar archivos compartidos",
+    baidu_busy: "Ya hay una solicitud o sesión de Baidu en curso. Espera y reintenta.",
+    baidu_network: "La PS5 no pudo conectar con Baidu. Vuelve a intentarlo.",
+    baidu_provider: "Baidu devolvió una respuesta inesperada.",
+    baidu_auth_failed: "El escaneo no generó una sesión verificada de Baidu. Vuelve a iniciar sesión.",
+    baidu_verification: "Baidu requiere verificación adicional en su app o sitio web.",
+    baidu_download_verification: "Baidu requiere verificación para generar el enlace (9019). Revisa el aviso en la app Baidu Netdisk.",
+    baidu_share_failed: "Baidu denegó el acceso. Comprueba el enlace y el código.",
+    baidu_share_denied: "Baidu rechazó este enlace compartido o su código de acceso.",
+    baidu_direct_unavailable: "Baidu no devolvió un enlace directo utilizable. No se añadió ninguna descarga.",
+    baidu_select: "Elige un archivo o carpeta del recurso compartido actual.",
+    baidu_link_invalid: "Introduce un enlace compartido de Baidu y su código de cuatro caracteres.",
+    baidu_empty: "No hay archivos en esta página.",
+    baidu_root: "Raíz",
+    baidu_prev: "Anterior",
+    baidu_next: "Siguiente",
+    baidu_batch: "Descargar seleccionados ({count})",
+    baidu_added: "Se añadieron {count} archivo(s).",
+    baidu_partial: "Se añadieron {count} archivo(s). No se pudo añadir el siguiente.",
+    cloud_quark: "Pega un enlace HTTPS autorizado de Quark Drive. Una página de carpeta o enlace compartido no es un archivo.",
+    cloud_relay: "Pega el ticket generado por tools/cloud_file.py. Mantén el puente abierto hasta terminar.",
+    cloud_link: "Usa un enlace HTTPS de archivo del servicio seleccionado.",
+    cloud_secret: "Usa un enlace temporal sin token de cuenta ni cookie de sesión.",
+    cloud_name: "Nombre de archivo (opcional)",
+    dl_more: "Más",
+    checking_link: "Comprobando datos guardados",
     lang_name: "Español",
   },
   fr: {
@@ -1417,6 +1618,60 @@ const I18N = {
     tab_saved: "Enregistrés", save_later: "Garder pour plus tard", save_later_t: "Garder pour plus tard", save_later_text: "Le lien va dans l'onglet Enregistrés. Ajoutez une description pour savoir ce que c'est.", saved_new: "Enregistrer un lien", saved_note: "Description", saved_add: "Enregistrer", saved_list: "Liens enregistrés", saved_hint: "Télécharger utilise le dossier et les connexions choisis dans l'onglet Téléchargements.", saved_empty: "Aucun lien enregistré. Enregistrez-en un ici ou avec Garder pour plus tard dans l'onglet Téléchargements.", saved_ok: "Enregistré. Il est dans l'onglet Enregistrés.", saved_bad: "Seul un lien http, https ou magnet peut être enregistré.", saved_sent: "Envoyé aux Téléchargements, dans {folder}.", saved_badge: "Téléchargé", saved_added: "enregistré le {date}", saved_when: "téléchargé le {date}", saved_edit: "Modifier", saved_edit_t: "Modifier le lien enregistré", saved_del: "Supprimer", saved_del_t: "Supprimer ce lien ?", saved_del_text: "Il quitte la liste. Cette action est définitive.",
     upd_now: "Mettre à jour", upd_available: "Nouvelle version {version} disponible", upd_downloading: "Téléchargement de la version {version}… {pct}", upd_launching: "Démarrage de la version {version}. La page revient dans quelques secondes.", upd_manual: "La version {version} est téléchargée, mais votre loader ne peut pas la lancer. Envoyez /data/ps5dm/update/PS5-Download-Manager.elf avec votre loader.", upd_error: "La version {version} n'a pas été installée : {error}", upd_now_t: "Passer à la {version} ?", upd_now_text: "PS5 Download Manager télécharge la nouvelle version depuis GitHub et redémarre. La page revient dans quelques secondes.", 
     upd_busy: "Attendez la fin des téléchargements, extractions et installations, puis mettez à jour.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Navigation principale",
+    language_picker: "Langue",
+    log: "Journal",
+    refresh: "Actualiser",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Source",
+    source_link: "Lien web",
+    source_relay: "Fichier cloud via pont local",
+    cloud_baidu: "Collez un lien de partage Baidu ou un lien temporaire direct autorisé.",
+    source_baidu_account: "Mes fichiers Baidu",
+    'cloud_baidu-account': "Enregistrez le fichier partagé sur votre Baidu Drive. Connectez-vous avec votre application Open Platform pour que la PS5 puisse le parcourir et le télécharger.",
+    baidu_oauth_open: "Ouvrir l'autorisation d'appareil Baidu",
+    baidu_oauth_waiting: "Scannez le QR avec votre téléphone et saisissez le code affiché.",
+    baidu_oauth_client: "Saisissez l'App Key et l'App Secret de votre application Baidu Open Platform.",
+    baidu_oauth_local: "Ouvrez le gestionnaire directement sur la PS5 pour saisir l'App Key et l'App Secret.",
+    baidu_account_browse: "Parcourir mes fichiers",
+    baidu_code: "Code d'accès",
+    baidu_sign_in: "Se connecter à Baidu",
+    baidu_disconnect: "Déconnecter",
+    baidu_qr_alt: "QR code de connexion Baidu",
+    baidu_login: "Scannez d'abord un QR code de connexion Baidu.",
+    baidu_loading: "Traitement…",
+    baidu_waiting: "Scannez avec l'application Baidu Netdisk et confirmez sur votre téléphone.",
+    baidu_scanned: "Scanné. Confirmez sur votre téléphone.",
+    baidu_connected: "Baidu connecté sur cette PS5.",
+    baidu_expired: "Le code a expiré. Reconnectez-vous pour en obtenir un nouveau.",
+    baidu_browse: "Lister les fichiers partagés",
+    baidu_busy: "Une requête ou connexion Baidu est déjà en cours. Patientez puis réessayez.",
+    baidu_network: "La PS5 n'a pas pu joindre Baidu. Réessayez.",
+    baidu_provider: "Baidu a renvoyé une réponse inattendue.",
+    baidu_auth_failed: "Le scan n'a pas produit de session Baidu vérifiée. Reconnectez-vous.",
+    baidu_verification: "Baidu exige une vérification supplémentaire dans son application ou sur son site.",
+    baidu_download_verification: "Baidu exige une vérification pour fournir le lien (9019). Vérifiez l'application Baidu Netdisk.",
+    baidu_share_failed: "Baidu a refusé l'accès. Vérifiez le partage et le code.",
+    baidu_share_denied: "Baidu a rejeté ce lien de partage ou son code d'accès.",
+    baidu_direct_unavailable: "Baidu n'a pas renvoyé de lien direct utilisable. Aucun téléchargement ajouté.",
+    baidu_select: "Choisissez un fichier ou un dossier du partage actuel.",
+    baidu_link_invalid: "Saisissez un lien de partage Baidu et son code à quatre caractères.",
+    baidu_empty: "Aucun fichier sur cette page.",
+    baidu_root: "Racine",
+    baidu_prev: "Précédent",
+    baidu_next: "Suivant",
+    baidu_batch: "Télécharger la sélection ({count})",
+    baidu_added: "{count} fichier(s) ajouté(s).",
+    baidu_partial: "{count} fichier(s) ajouté(s). Le fichier suivant n'a pas pu être ajouté.",
+    cloud_quark: "Collez un lien HTTPS autorisé de Quark Drive. Une page de partage ou de dossier ne peut pas être téléchargée.",
+    cloud_relay: "Collez le ticket généré par tools/cloud_file.py. Gardez le pont actif jusqu'à la fin.",
+    cloud_link: "Utilisez un lien HTTPS de fichier depuis le service sélectionné.",
+    cloud_secret: "Utilisez un lien temporaire sans jeton de compte ni cookie de session.",
+    cloud_name: "Nom du fichier (facultatif)",
+    dl_more: "Plus",
+    checking_link: "Vérification des données enregistrées",
     lang_name: "Français",
   },
   de: {
@@ -1509,6 +1764,60 @@ const I18N = {
     tab_saved: "Gespeichert", save_later: "Für später speichern", save_later_t: "Für später speichern", save_later_text: "Der Link kommt in den Tab Gespeichert. Schreib eine Beschreibung dazu, damit du weißt, was es ist.", saved_new: "Link speichern", saved_note: "Beschreibung", saved_add: "Speichern", saved_list: "Gespeicherte Links", saved_hint: "Herunterladen nutzt den Ordner und die Verbindungen aus dem Tab Downloads.", saved_empty: "Keine gespeicherten Links. Speichere einen hier oder mit Für später speichern im Tab Downloads.", saved_ok: "Gespeichert. Er ist im Tab Gespeichert.", saved_bad: "Nur ein http-, https- oder Magnet-Link kann gespeichert werden.", saved_sent: "An Downloads geschickt, in {folder}.", saved_badge: "Heruntergeladen", saved_added: "gespeichert am {date}", saved_when: "heruntergeladen am {date}", saved_edit: "Bearbeiten", saved_edit_t: "Gespeicherten Link bearbeiten", saved_del: "Löschen", saved_del_t: "Diesen Link löschen?", saved_del_text: "Er verschwindet aus der Liste. Das kann nicht rückgängig gemacht werden.",
     upd_now: "Aktualisieren", upd_available: "Neue Version {version} verfügbar", upd_downloading: "Version {version} wird heruntergeladen… {pct}", upd_launching: "Version {version} wird gestartet. Die Seite ist in ein paar Sekunden zurück.", upd_manual: "Version {version} ist heruntergeladen, aber dein Loader kann sie nicht starten. Sende /data/ps5dm/update/PS5-Download-Manager.elf mit deinem Loader.", upd_error: "Version {version} wurde nicht installiert: {error}", upd_now_t: "Auf {version} aktualisieren?", upd_now_text: "PS5 Download Manager lädt die neue Version von GitHub und startet neu. Die Seite ist in ein paar Sekunden zurück.", 
     upd_busy: "Warte, bis Downloads, Entpacken und Installationen fertig sind, und aktualisiere dann.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Hauptnavigation",
+    language_picker: "Sprache",
+    log: "Protokoll",
+    refresh: "Aktualisieren",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Quelle",
+    source_link: "Weblink",
+    source_relay: "Cloud-Datei über lokale Brücke",
+    cloud_baidu: "Füge einen Baidu-Freigabelink oder einen autorisierten temporären Direktlink ein.",
+    source_baidu_account: "Meine Baidu-Dateien",
+    'cloud_baidu-account': "Speichere die geteilte Datei in deinem Baidu-Laufwerk. Melde dich mit deiner Open-Platform-App an, damit die PS5 sie durchsuchen und laden kann.",
+    baidu_oauth_open: "Baidu-Geräteautorisierung öffnen",
+    baidu_oauth_waiting: "Scanne den QR-Code am Handy und gib den angezeigten Code ein.",
+    baidu_oauth_client: "Gib App Key und App Secret deiner eigenen Baidu Open-Platform-App ein.",
+    baidu_oauth_local: "Öffne den Manager direkt auf der PS5, um App Key und App Secret einzugeben.",
+    baidu_account_browse: "Meine Dateien anzeigen",
+    baidu_code: "Zugangscode",
+    baidu_sign_in: "Bei Baidu anmelden",
+    baidu_disconnect: "Trennen",
+    baidu_qr_alt: "Baidu-Anmelde-QR-Code",
+    baidu_login: "Scanne zuerst einen Baidu-Anmeldecode.",
+    baidu_loading: "Wird verarbeitet…",
+    baidu_waiting: "Mit der Baidu-Netdisk-App scannen und am Handy bestätigen.",
+    baidu_scanned: "Gescannt. Bitte am Handy bestätigen.",
+    baidu_connected: "Baidu ist auf dieser PS5 verbunden.",
+    baidu_expired: "Der Code ist abgelaufen. Melde dich erneut an.",
+    baidu_browse: "Freigegebene Dateien auflisten",
+    baidu_busy: "Eine Baidu-Anfrage oder Anmeldung läuft bereits. Bitte warten.",
+    baidu_network: "Die PS5 konnte Baidu nicht erreichen. Bitte erneut versuchen.",
+    baidu_provider: "Baidu hat eine unerwartete Antwort gesendet.",
+    baidu_auth_failed: "Der Scan hat keine bestätigte Baidu-Sitzung ergeben. Bitte erneut anmelden.",
+    baidu_verification: "Baidu verlangt eine zusätzliche Bestätigung in App oder Website.",
+    baidu_download_verification: "Baidu verlangt eine Bestätigung für den Downloadlink (9019). Prüfe die Baidu-Netdisk-App.",
+    baidu_share_failed: "Baidu hat den Zugriff verweigert. Prüfe Link und Zugangscode.",
+    baidu_share_denied: "Baidu hat diesen Freigabelink oder Zugangscode abgelehnt.",
+    baidu_direct_unavailable: "Baidu hat keinen direkt nutzbaren Dateilink geliefert. Nichts wurde eingereiht.",
+    baidu_select: "Wähle eine Datei oder einen Ordner aus der aktuellen Freigabe.",
+    baidu_link_invalid: "Gib einen Baidu-Freigabelink und den vierstelligen Zugangscode ein.",
+    baidu_empty: "Keine Dateien auf dieser Seite.",
+    baidu_root: "Freigabe-Stamm",
+    baidu_prev: "Zurück",
+    baidu_next: "Weiter",
+    baidu_batch: "Ausgewählte laden ({count})",
+    baidu_added: "{count} Datei(en) hinzugefügt.",
+    baidu_partial: "{count} Datei(en) hinzugefügt. Die nächste Datei konnte nicht eingereiht werden.",
+    cloud_quark: "Füge einen autorisierten HTTPS-Dateilink von Quark Drive ein. Eine Freigabe- oder Ordnerseite funktioniert nicht.",
+    cloud_relay: "Füge das Ticket von tools/cloud_file.py ein. Lass die Brücke bis zum Ende laufen.",
+    cloud_link: "Verwende einen HTTPS-Dateilink des gewählten Dienstes.",
+    cloud_secret: "Verwende einen temporären Dateilink ohne Konto-Token oder Sitzungscookie.",
+    cloud_name: "Dateiname (optional)",
+    dl_more: "Mehr",
+    checking_link: "Gespeicherte Bytes werden geprüft",
     lang_name: "Deutsch",
   },
   ru: {
@@ -1601,6 +1910,60 @@ const I18N = {
     tab_saved: "Сохранённые", save_later: "Сохранить на потом", save_later_t: "Сохранить на потом", save_later_text: "Ссылка попадёт во вкладку «Сохранённые». Добавьте описание, чтобы не забыть, что это.", saved_new: "Сохранить ссылку", saved_note: "Описание", saved_add: "Сохранить", saved_list: "Сохранённые ссылки", saved_hint: "Загрузка берёт папку и число соединений из вкладки «Загрузки».", saved_empty: "Сохранённых ссылок нет. Сохраните здесь или кнопкой «Сохранить на потом» во вкладке «Загрузки».", saved_ok: "Сохранено. Ссылка во вкладке «Сохранённые».", saved_bad: "Сохранить можно только одну ссылку http, https или magnet.", saved_sent: "Отправлено в «Загрузки», в папку {folder}.", saved_badge: "Загружено", saved_added: "сохранено {date}", saved_when: "загружено {date}", saved_edit: "Изменить", saved_edit_t: "Изменить сохранённую ссылку", saved_del: "Удалить", saved_del_t: "Удалить эту ссылку?", saved_del_text: "Она исчезнет из списка. Это нельзя отменить.",
     upd_now: "Обновить", upd_available: "Доступна новая версия {version}", upd_downloading: "Загрузка версии {version}… {pct}", upd_launching: "Запуск версии {version}. Страница вернётся через несколько секунд.", upd_manual: "Версия {version} загружена, но ваш загрузчик не может её запустить. Отправьте /data/ps5dm/update/PS5-Download-Manager.elf через ваш загрузчик.", upd_error: "Версия {version} не установлена: {error}", upd_now_t: "Обновить до {version}?", upd_now_text: "PS5 Download Manager загрузит новую версию с GitHub и перезапустится. Страница вернётся через несколько секунд.", 
     upd_busy: "Дождитесь окончания загрузок, распаковки и установок, затем обновите.",
+    app_name: "PS5 Download Manager",
+    primary_nav: "Основная навигация",
+    language_picker: "Язык",
+    log: "Журнал",
+    refresh: "Обновить",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "Источник",
+    source_link: "Веб-ссылка",
+    source_relay: "Облачный файл через локальный мост",
+    cloud_baidu: "Вставьте ссылку на общий доступ Baidu или временную прямую ссылку.",
+    source_baidu_account: "Мои файлы Baidu",
+    'cloud_baidu-account': "Сохраните общий файл на свой диск Baidu. Войдите через приложение Open Platform, чтобы PS5 могла его открыть и скачать.",
+    baidu_oauth_open: "Открыть авторизацию устройства Baidu",
+    baidu_oauth_waiting: "Отсканируйте QR-код на телефоне и введите показанный код.",
+    baidu_oauth_client: "Введите App Key и App Secret вашего приложения Baidu Open Platform.",
+    baidu_oauth_local: "Откройте менеджер прямо на PS5, чтобы ввести App Key и App Secret.",
+    baidu_account_browse: "Мои файлы",
+    baidu_code: "Код доступа",
+    baidu_sign_in: "Войти в Baidu",
+    baidu_disconnect: "Отключить",
+    baidu_qr_alt: "QR-код входа Baidu",
+    baidu_login: "Сначала отсканируйте QR-код входа Baidu.",
+    baidu_loading: "Выполняется…",
+    baidu_waiting: "Отсканируйте в приложении Baidu Netdisk и подтвердите на телефоне.",
+    baidu_scanned: "Отсканировано. Подтвердите на телефоне.",
+    baidu_connected: "Baidu подключён на этой PS5.",
+    baidu_expired: "Срок действия кода истёк. Войдите снова.",
+    baidu_browse: "Показать файлы ссылки",
+    baidu_busy: "Запрос или вход в Baidu уже выполняется. Подождите и повторите.",
+    baidu_network: "PS5 не смогла связаться с Baidu. Повторите попытку.",
+    baidu_provider: "Baidu вернул неожиданный ответ.",
+    baidu_auth_failed: "Сканирование не дало подтверждённую сессию Baidu. Войдите снова.",
+    baidu_verification: "Baidu требует дополнительной проверки в приложении или на сайте.",
+    baidu_download_verification: "Baidu требует проверку для выдачи ссылки (9019). Проверьте приложение Baidu Netdisk.",
+    baidu_share_failed: "Baidu отказал в доступе. Проверьте ссылку и код.",
+    baidu_share_denied: "Baidu отклонил эту ссылку или код доступа.",
+    baidu_direct_unavailable: "Baidu не вернул прямую ссылку на файл. Загрузка не добавлена.",
+    baidu_select: "Выберите файл или папку в текущем общем доступе.",
+    baidu_link_invalid: "Введите ссылку Baidu и четырёхзначный код доступа.",
+    baidu_empty: "На этой странице нет файлов.",
+    baidu_root: "Корень",
+    baidu_prev: "Назад",
+    baidu_next: "Далее",
+    baidu_batch: "Скачать выбранные ({count})",
+    baidu_added: "Добавлено файлов: {count}.",
+    baidu_partial: "Добавлено файлов: {count}. Следующий файл добавить не удалось.",
+    cloud_quark: "Вставьте авторизованную HTTPS-ссылку Quark Drive. Страница общего доступа или папки не подходит.",
+    cloud_relay: "Вставьте билет от tools/cloud_file.py. Не закрывайте мост до конца загрузки.",
+    cloud_link: "Используйте HTTPS-ссылку на файл выбранного диска.",
+    cloud_secret: "Используйте временную ссылку без токена аккаунта и cookie сессии.",
+    cloud_name: "Имя файла (необязательно)",
+    dl_more: "Ещё",
+    checking_link: "Проверка сохранённых данных",
     lang_name: "Русский",
   },
   ja: {
@@ -1693,7 +2056,440 @@ const I18N = {
     tab_saved: "保存済み", save_later: "あとで保存", save_later_t: "あとでダウンロード", save_later_text: "リンクは「保存済み」タブに入ります。何のリンクかわかるように説明を書いてください。", saved_new: "リンクを保存", saved_note: "説明", saved_add: "保存", saved_list: "保存したリンク", saved_hint: "ダウンロードには「ダウンロード」タブで選んだフォルダと接続数を使います。", saved_empty: "保存したリンクはありません。ここで保存するか、「ダウンロード」タブの「あとで保存」を使ってください。", saved_ok: "保存しました。「保存済み」タブにあります。", saved_bad: "保存できるのは http、https、magnet のリンク 1 つだけです。", saved_sent: "ダウンロードに送りました（{folder}）。", saved_badge: "ダウンロード済み", saved_added: "{date} に保存", saved_when: "{date} にダウンロード", saved_edit: "編集", saved_edit_t: "保存したリンクを編集", saved_del: "削除", saved_del_t: "このリンクを削除しますか？", saved_del_text: "リストから消えます。元に戻せません。",
     upd_now: "アップデート", upd_available: "新しいバージョン {version} があります", upd_downloading: "バージョン {version} をダウンロード中… {pct}", upd_launching: "バージョン {version} を起動しています。数秒でページが戻ります。", upd_manual: "バージョン {version} をダウンロードしましたが、ローダーが起動できません。ローダーで /data/ps5dm/update/PS5-Download-Manager.elf を送信してください。", upd_error: "バージョン {version} をインストールできませんでした: {error}", upd_now_t: "{version} にアップデートしますか？", upd_now_text: "PS5 Download Manager が GitHub から新しいバージョンをダウンロードして再起動します。数秒でページが戻ります。", 
     upd_busy: "ダウンロード、展開、インストールが終わるのを待ってからアップデートしてください。",
+    app_name: "PS5 Download Manager",
+    primary_nav: "メインナビゲーション",
+    language_picker: "言語",
+    log: "ログ",
+    refresh: "更新",
+    source_baidu: "Baidu Netdisk",
+    source_quark: "Quark Drive",
+    source: "取得元",
+    source_link: "Web リンク",
+    source_relay: "ローカルブリッジ経由のクラウドファイル",
+    cloud_baidu: "Baidu 共有リンク、または承認済みの一時ファイル直リンクを貼り付けてください。",
+    source_baidu_account: "Baidu マイファイル",
+    'cloud_baidu-account': "共有ファイルを自分の Baidu ドライブに保存し、Open Platform アプリで認証して PS5 から閲覧・ダウンロードします。",
+    baidu_oauth_open: "Baidu デバイス認証ページを開く",
+    baidu_oauth_waiting: "スマホで QR コードを読み取り、表示されたコードを入力してください。",
+    baidu_oauth_client: "ご自身の Baidu Open Platform アプリの App Key と App Secret を入力してください。",
+    baidu_oauth_local: "App Key と App Secret の入力は PS5 本体から直接開いて行ってください。",
+    baidu_account_browse: "マイファイルを表示",
+    baidu_code: "抽出コード",
+    baidu_sign_in: "Baidu にログイン",
+    baidu_disconnect: "切断",
+    baidu_qr_alt: "Baidu ログイン QR コード",
+    baidu_login: "先に Baidu のログイン QR を読み取ってください。",
+    baidu_loading: "処理中…",
+    baidu_waiting: "Baidu Netdisk アプリで読み取り、スマホで確認してください。",
+    baidu_scanned: "読み取り済み。スマホで確認してください。",
+    baidu_connected: "この PS5 で Baidu に接続済みです。",
+    baidu_expired: "コードの有効期限が切れました。もう一度ログインしてください。",
+    baidu_browse: "共有ファイル一覧を表示",
+    baidu_busy: "Baidu へのリクエストまたはログインが進行中です。少し待って再試行してください。",
+    baidu_network: "PS5 から Baidu に接続できませんでした。再試行してください。",
+    baidu_provider: "Baidu から予期しない応答が返りました。",
+    baidu_auth_failed: "認証済み Baidu セッションを取得できませんでした。再ログインしてください。",
+    baidu_verification: "Baidu アプリまたはサイトでの追加認証が必要です。",
+    baidu_download_verification: "ダウンロードリンク発行に認証が必要です (9019)。Baidu Netdisk アプリを確認してください。",
+    baidu_share_failed: "Baidu がアクセスを拒否しました。リンクとコードを確認してください。",
+    baidu_share_denied: "Baidu はこの共有リンクまたはコードを拒否しました。",
+    baidu_direct_unavailable: "Baidu から直接使用できるファイルリンクが返りませんでした。追加していません。",
+    baidu_select: "現在の共有からファイルまたはフォルダを選んでください。",
+    baidu_link_invalid: "Baidu 共有リンクと 4 桁のコードを入力してください。",
+    baidu_empty: "このページにファイルはありません。",
+    baidu_root: "ルート",
+    baidu_prev: "前へ",
+    baidu_next: "次へ",
+    baidu_batch: "選択したファイルをダウンロード ({count})",
+    baidu_added: "{count} 件のファイルを追加しました。",
+    baidu_partial: "{count} 件追加しましたが、次のファイルは追加できませんでした。",
+    cloud_quark: "Quark Drive の承認済み HTTPS ファイルリンクを貼り付けてください。共有ページやフォルダページはダウンロードできません。",
+    cloud_relay: "tools/cloud_file.py のチケットを貼り付けてください。完了までブリッジを起動したままにしてください。",
+    cloud_link: "選択したクラウドの HTTPS ファイルリンクを使ってください。",
+    cloud_secret: "アカウントトークンやセッション Cookie を含まない一時リンクを使ってください。",
+    cloud_name: "ファイル名（任意）",
+    dl_more: "その他",
+    checking_link: "保存済みデータを確認中",
     lang_name: "日本語",
+  },
+  zh: {
+    theme: "主题",
+    tab_downloads: "下载",
+    tab_files: "文件",
+    tab_log: "日志",
+    new_download: "新建下载",
+    link: "粘贴下载链接",
+    folder: "保存到",
+    choose: "选择",
+    connections: "连接数",
+    download: "开始下载",
+    downloads: "下载任务",
+    no_downloads: "暂无下载任务，请在上方粘贴链接。",
+    need_url: "请先粘贴链接。",
+    need_folder: "请先选择保存目录。",
+    added: "已加入下载队列。",
+    st_queued: "排队中",
+    st_running: "下载中",
+    st_paused: "已暂停",
+    st_done: "已完成",
+    st_failed: "失败",
+    st_page: "网页已在 PS5 上打开",
+    of: "{done} / {size}",
+    unknown_size: "{done}（总大小未知）",
+    speed: "当前速度",
+    average: "平均速度",
+    left: "剩余时间",
+    conns: "连接数",
+    conns_val: "已连接 {active} / {asked}",
+    conns_accepted: "服务器接受 {n} 个",
+    conns_refused: "拒绝 {n} 个",
+    no_ranges: "1 个（服务器不支持分段下载）",
+    saved_in: "保存目录",
+    pause: "暂停",
+    resume: "继续下载",
+    cancel: "取消",
+    retry: "重试",
+    new_link: "更换链接",
+    open_folder: "打开目录",
+    confirm_cancel_t: "取消这个下载任务？",
+    confirm_cancel: "《{name}》将停止下载，已下载的 {done} 会被永久删除。",
+    yes_cancel: "取消并删除",
+    keep: "继续下载",
+    back: "返回",
+    new_link_t: "更换「{name}」的下载链接",
+    new_link_hint: "粘贴同一文件的新直链。确认文件一致后，会从断点继续下载。",
+    save: "保存",
+    ok: "确定",
+    support_btn: "支持项目",
+    support_foot: "支持开发者",
+    support_t: "支持开发者",
+    sup_text: "觉得 PS5 下载管理器好用吗？如果帮到了你，欢迎支持项目继续维护。",
+    support_text: "PS5 下载管理器免费使用。感谢你支持项目继续维护。",
+    support_scan: "用手机相机扫描二维码。",
+    support_livepix: "Pix（巴西）",
+    support_kofi: "银行卡或 PayPal",
+    support_open: "打开 {name}",
+    support_close: "关闭",
+    up: "上一级",
+    new_folder: "新建文件夹",
+    rename: "重命名",
+    copy: "复制",
+    delete: "删除",
+    select_all: "全选",
+    select_none: "取消选择",
+    download_here: "下载到此处",
+    back_to: "返回 {name}",
+    picked: "已选 {n} 项",
+    empty_folder: "此文件夹为空。",
+    free_of: "可用 {free} / 共 {total}",
+    no_roots: "未找到存储设备。",
+    folder_name: "文件夹名称",
+    new_name: "新名称",
+    move_to: "移动到哪个文件夹？",
+    copy_to: "复制到哪个文件夹？",
+    move_here: "移动到此处",
+    copy_here: "复制到此处",
+    same_folder: "所选项目已在此文件夹中。",
+    confirm_delete_t: "永久删除？",
+    confirm_delete: "以下项目将被永久删除。PS5 没有回收站，删除后无法撤销。",
+    and_more: "还有 {n} 项",
+    yes_delete: "删除",
+    job_copy: "复制中",
+    job_move: "移动中",
+    job_delete: "删除中",
+    job_done: "已完成。",
+    job_failed: "操作失败：{error}",
+    job_cancelled: "已取消。",
+    pick_title: "选择文件夹",
+    pick_this: "使用此文件夹",
+    folder_set: "文件将保存到 {path}",
+    exit: "停止下载器",
+    confirm_exit_t: "停止 PS5 下载管理器？",
+    confirm_exit: "正在下载的任务会保存断点，下次启动后继续。",
+    yes_exit: "停止",
+    stopped: "下载器已停止。再次加载 ELF 即可使用。",
+    offline: "PS5 暂无响应。",
+    phone_title: "用手机粘贴链接",
+    phone_1: "用手机相机扫描二维码。",
+    phone_2: "在打开的页面粘贴链接。",
+    phone_3: "点「开始下载」，由 PS5 下载文件。",
+    phone_or: "或访问",
+    phone_on: "✓ 手机已连接，请在手机上粘贴链接。",
+    by_hand: "用手柄输入",
+    history: "下载历史",
+    no_history: "完成或取消的下载会显示在这里。",
+    h_done: "已保存到 PS5",
+    h_missing: "文件找不到",
+    h_deleted: "已删除",
+    h_cancelled: "已取消",
+    move: "移动",
+    delete_file: "删除文件",
+    forget: "从历史记录移除",
+    extract: "解压",
+    extract_t: "解压「{name}」",
+    extract_to: "选择解压位置。",
+    extract_dest: "解压目标位置：",
+    subfolder: "解压到新建子文件夹 {name}",
+    exists: "此处已有「{name}」，解压未执行。请选择另一个文件夹，或解压到新子文件夹。",
+    delete_after: "解压并校验完成后删除压缩包",
+    password_t: "输入「{name}」的解压密码",
+    password_hint: "密码仅供本次解压使用，不会保存。",
+    wrong_password: "密码错误，请重试。",
+    job_extract: "解压中",
+    one_link: "每次只能粘贴一个链接。",
+    curl_bad: "无法读取此 cURL 命令。请重新复制 cURL（cmd）或 cURL（bash）。",
+    curl_post: "这条命令用于提交表单（POST）。请复制文件下载请求对应的命令。",
+    limit: "限速",
+    no_limit: "不限速",
+    fav_add: "收藏文件夹",
+    fav_remove: "取消收藏",
+    page_error: "此链接打开的是网页，请提供文件直链。",
+    tab_pkg: "安装 PKG",
+    tab_help: "帮助",
+    rest_hint: "完成前请不要让 PS5 进入待机模式。",
+    faq_q1: "待机模式下可以继续下载吗？",
+    faq_a1: "不可以。PS5 会在几秒内断开网络并冻结应用，唤醒时甚至可能导致崩溃。",
+    faq_q2: "下载时可以玩游戏吗？",
+    faq_a2: "可以。",
+    faq_q3: "解压时可以玩游戏吗？",
+    faq_a3: "可以，但两者共享 SSD 带宽，游戏加载可能会变慢，解压也会更久。",
+    faq_q4: "安装 PKG 时可以玩游戏吗？",
+    faq_a4: "可以，安装由 PS5 系统自身完成。",
+    faq_q5: "可以关闭浏览器或离开此页面吗？",
+    faq_a5: "可以。下载在 PS5 后台运行，网页只是控制界面。",
+    faq_q6: "关机或重启 PS5 后怎么办？",
+    faq_a6: "只要下载链接没有失效，重启后会从断点继续。",
+    faq_q7: "解压需要多少空间？",
+    faq_a7: "需要同时容纳原压缩包和解压后的文件。勾选「解压并校验完成后删除压缩包」可在完成后释放空间。",
+    faq_q8: "安装完成后可以删除 PKG 吗？",
+    faq_a8: "可以，已安装的游戏会保留。",
+    faq_q9: "可以下载到外置硬盘吗？",
+    faq_a9: "可以，但 PKG 必须安装到主机内置存储，且外置硬盘需为 exFAT 格式。",
+    install: "安装",
+    pkg_installs: "安装任务",
+    no_installs: "暂无安装记录。",
+    pkg_found: "PS5 和外置存储中的 PKG",
+    pkg_scan: "重新扫描",
+    pkg_other: "选择其他文件",
+    pkg_scanning: "扫描中…",
+    pkg_space: "已安装的游戏可以删除原 PKG 来释放空间。",
+    pkg_delete: "删除 PKG",
+    no_found: "未找到 PKG。请先下载，或复制到 PS5 或外置存储。",
+    pkg_kind_game: "游戏本体",
+    pkg_kind_update: "更新",
+    pkg_kind_dlc: "DLC",
+    rv_one: "1 个安装包",
+    rv_many: "{n} 个安装包",
+    rv_warn: "安装前提醒",
+    rv_no_base: "{name}：此文件像是更新或 DLC，没有游戏本体可能无法运行。",
+    rv_installed: "PS5 上已安装 {name}{version}，系统可能会拒绝重复安装。",
+    pkg_waiting: "排队中",
+    pkg_installing: "安装中",
+    pkg_done: "已安装",
+    pkg_failed: "安装失败",
+    pkg_unknown: "状态未知",
+    pkg_take_off: "从列表移除",
+    pkg_again: "重新安装",
+    pkg_e_space: "PS5 空间不足。请释放空间后重试。",
+    pkg_room: "需要 {need} · PS5 可用 {free} · 安装后剩余 {after}",
+    pkg_confirm_one: "安装此安装包？",
+    pkg_confirm_many: "安装这 {n} 个安装包？",
+    room_need: "所需空间",
+    room_free: "当前可用",
+    room_after: "安装后剩余",
+    pkg_room_unknown: "无法读取 PS5 的可用空间。",
+    pkg_no_room: "安装需要 {need}，PS5 目前可用 {free}。请再释放 {short}。",
+    pkg_can_delete: "已安装。删除原 PKG 可释放 {size}。",
+    no_space: "空间不足。需要 {need}，目前可用 {free}。",
+    pkg_e_refused: "PS5 拒绝安装。可能已安装同一游戏或更新，或上一项安装尚未结束。",
+    pkg_e_installer: "PS5 安装器拒绝了请求（错误码 {code}）。",
+    pkg_e_gone: "找不到安装包。",
+    pkg_e_unknown: "PS5 未继续报告安装进度。请在主机通知中确认安装结果。",
+    ex_history: "解压历史",
+    extractions: "解压任务",
+    ex_running: "解压中",
+    ex_file: "当前",
+    no_ex: "解压过的压缩包会显示在这里。",
+    ex_done: "已解压",
+    ex_failed: "解压失败",
+    ex_cancelled: "已取消",
+    ex_missing: "文件夹找不到",
+    ex_deleted: "已删除",
+    open_page: "在 PS5 上打开网页",
+    catch_opening: "正在 PS5 上打开 {host}…",
+    catch_watching: "请在电视上点击 {host} 的下载按钮。{left}",
+    catch_choose: "选择要下载的文件。",
+    catch_added: "已找到链接并开始下载。",
+    catch_cancelled: "已停止查找链接。",
+    catch_failed_open: "未能打开 PS5 浏览器。请在 PS5 上打开此地址，然后重试。",
+    catch_failed_closed: "PS5 浏览器没有打开，无法查找下载链接。",
+    catch_failed_nothing: "两分钟内未找到文件链接。请重试并点击电视网页上的下载按钮。",
+    catch_failed_download: "已找到链接，但网站没有返回文件。请选「更换链接」。",
+    catch_stop: "停止",
+    catch_take: "下载此文件",
+    tb_use: "使用 TorBox",
+    tb_hint: "粘贴磁力链接，或在链接框下方勾选「使用 TorBox」，即可由 TorBox 为 PS5 代下。需在 torbox.app 设置页获取 API 密钥。",
+    tb_key: "TorBox API 密钥",
+    tb_save: "保存密钥",
+    tb_saved: "TorBox 密钥已保存。磁力链接会自动走 TorBox，其他链接勾选「使用 TorBox」即可。",
+    tb_remove_key: "移除密钥",
+    tb_key_ok: "密钥已验证通过。",
+    tb_need_key: "磁力链接需要 TorBox 密钥，请先在 TorBox 栏保存。",
+    tb_magnet: "磁力链接",
+    tb_st_adding: "正在提交到 TorBox",
+    tb_st_waiting: "TorBox 处理中",
+    tb_st_choose: "请选择文件",
+    tb_st_failed: "失败",
+    tb_in: "TorBox 已有",
+    tb_choose: "要下载哪些文件？",
+    tb_take: "下载所选文件",
+    tb_none: "请至少勾选一个文件。",
+    tb_retrying: "TorBox 暂无响应，正在重试。（{error}）",
+    tb_remove: "移除",
+    tb_bad_key: "TorBox 未接受此密钥。",
+    tb_not_key: "这不是有效的 TorBox 密钥，请在 torbox.app 设置 -> API key 获取。",
+    tb_gone: "此种子已不在你的 TorBox 账号中。",
+    e_space_extract: "空间不足：解压后需要 {need}，当前存储设备仅剩 {free}（解压期间原压缩包仍保留）。请释放空间或换用外置硬盘。",
+    e_full: "存储设备已满。请释放空间或改用外置硬盘。",
+    e_http_denied: "{host} 拒绝了请求（HTTP {code}）。链接可能已过期，或需要在网站登录后获取。",
+    e_http_gone: "此链接下找不到文件（HTTP {code}）。链接可能有误，或文件已被删除。",
+    e_http_limit: "{host} 正在限流（HTTP {code}）。请稍等几分钟，或减少连接数后重试。",
+    e_http_server: "{host} 服务器暂时出错（HTTP {code}），请稍后再试。",
+    e_http_other: "{host} 未返回文件（HTTP {code}）。请更换新链接重试。",
+    e_no_host: "找不到网站 {host}。请检查链接是否正确以及 PS5 是否已联网。",
+    e_no_answer: "{host} 无响应。请检查 PS5 网络连接，或稍后重试。",
+    e_cert: "PS5 不信任 {host} 的证书，已拒绝连接。请检查网址是否正确。",
+    e_ssl: "与 {host} 建立安全连接失败，请重试。若持续失败，该站点可能不兼容 PS5。",
+    e_cut: "文件尚未下载完，连接已中断。请重试。",
+    e_no_ranges: "该网站不支持分段下载。请将连接数设为 1 后重试。",
+    e_redirects: "链接发生循环重定向，无法到达文件。请从原网站重新获取链接。",
+    e_link_scheme: "链接必须以 http://、https:// 或 magnet: 开头。",
+    e_link_long: "链接过长。",
+    e_create: "无法在此目录创建文件，请选择其他文件夹。",
+    e_write: "无法写入存储设备。请检查设备是否连接正常且仍有空间。",
+    e_fat32: "此硬盘为 FAT32 格式，不支持超过 4 GB 的单个文件。请改用 exFAT 格式硬盘。",
+    e_need_password: "此压缩包已加密，请输入密码后重试。",
+    e_wrong_password: "密码错误，请检查后重试。",
+    e_damaged_pw: "密码错误，或压缩包已损坏。",
+    e_damaged: "压缩包已损坏或不完整，请重新下载。",
+    e_missing: "缺少压缩包分卷。请将所有分卷放到同一目录后重试。",
+    e_unsupported: "暂不支持此类型的压缩包。",
+    e_not_archive: "此文件不是 zip、rar、7z 或 tar 压缩包。",
+    e_part_busy: "有分卷仍在下载中，请等待下载完成。",
+    e_left_over: "上次解压留下了 {name}.extracting 文件夹，请先删除后重试。",
+    e_name_exists: "已存在同名文件或文件夹。",
+    e_inside_itself: "不能将文件夹移动到自身或其子目录。",
+    e_in_use: "正在下载或安装的任务占用了此文件，请等待完成。",
+    e_fs_busy: "另一个文件操作正在进行中，请稍候。",
+    e_outside: "此路径不在管理器允许访问的存储设备范围内。",
+    e_bad_name: "此名称无效。",
+    e_drive: "不能移动或删除整个存储设备。",
+    e_detail: "详情：{text}",
+    catch_choose_earlier: "此文件的名称和大小与你之前下载过的文件相同，可能来自上次打开的页面。确认要下载它吗？",
+    catch_earlier: "之前下载过",
+    report_btn: "发送报告",
+    report_t: "向开发者发送报告",
+    report_text: "发送日志可帮助排查问题。在你点击「发送」之前，不会有任何数据离开 PS5。",
+    report_msg: "发生了什么？（可选）",
+    report_send: "发送",
+    report_sending: "发送中…",
+    report_sent_t: "报告已发送",
+    report_sent: "你的报告代码：",
+    report_code_hint: "在 GitHub 或 Reddit 反馈时附上此代码，方便开发者定位。",
+    report_copy: "复制代码",
+    report_copied: "已复制",
+    report_later: "当前提交过多，请稍后再试。",
+    report_tomorrow: "今日报告数量已达上限，请明天再试。",
+    report_fail: "发送失败。若 PS5 无法访问外网，请在同一局域网的手机上打开此页面发送；或复制诊断信息到 GitHub 提交 issue。",
+    report_copy_diag: "复制诊断信息",
+    report_close: "关闭",
+    report_privacy: "报告会在 90 天后自动删除，不会保存你的 IP 地址。",
+    no_size: "大小未知",
+    tab_saved: "收藏",
+    save_later: "稍后下载",
+    save_later_t: "保存以备稍后下载",
+    save_later_text: "链接会保存到「收藏」页，可添加备注以便识别。",
+    saved_new: "保存链接",
+    saved_note: "备注说明",
+    saved_add: "保存",
+    saved_list: "已保存的链接",
+    saved_hint: "点击下载时将使用「下载」页当前所选的目录和连接数。",
+    saved_empty: "暂无保存的链接。可在此添加，或在「下载」页点击「稍后下载」。",
+    saved_ok: "已保存到「收藏」页。",
+    saved_bad: "只能保存单个 http、https 或 magnet 链接。",
+    saved_sent: "已加入下载队列，保存到 {folder}。",
+    saved_badge: "已下载",
+    saved_added: "保存于 {date}",
+    saved_when: "下载于 {date}",
+    saved_edit: "编辑",
+    saved_edit_t: "编辑已保存链接",
+    saved_del: "删除",
+    saved_del_t: "删除此链接？",
+    saved_del_text: "它将从列表中移除，且无法撤销。",
+    upd_now: "立即更新",
+    upd_available: "发现新版本 {version}",
+    upd_downloading: "正在下载 {version}… {pct}",
+    upd_launching: "正在启动 {version}，页面将在几秒后自动刷新。",
+    upd_manual: "已下载 {version}，但当前载荷工具无法自动启动。请手动发送 /data/ps5dm/update/PS5-Download-Manager.elf。",
+    upd_error: "未能安装 {version}：{error}",
+    upd_now_t: "更新到 {version}？",
+    upd_now_text: "PS5 下载管理器将从 GitHub 下载新版本并重启，页面将在几秒后恢复。",
+    upd_busy: "请等待所有下载、解压和安装任务结束后再更新。",
+    app_name: "PS5 下载管理器",
+    primary_nav: "主导航",
+    language_picker: "界面语言",
+    log: "日志",
+    refresh: "刷新",
+    source_baidu: "百度网盘",
+    source_quark: "夸克网盘",
+    source: "下载来源",
+    source_link: "网页链接",
+    source_relay: "通过局域网桥接下载",
+    cloud_baidu: "粘贴百度分享链接，或使用已授权的临时文件直链。",
+    source_baidu_account: "百度网盘 · 我的文件",
+    'cloud_baidu-account': "先把分享里的文件保存到自己的百度网盘，再授权 PS5 读取和下载。",
+    baidu_oauth_open: "打开百度设备授权页",
+    baidu_oauth_waiting: "用手机扫码打开百度授权页，填写显示的设备码。",
+    baidu_oauth_client: "请输入你自己的百度开放平台 App Key 和 App Secret。",
+    baidu_oauth_local: "请在 PS5 媒体页打开下载器，再填写 App Key 和 App Secret。",
+    baidu_account_browse: "查看我的文件",
+    baidu_code: "提取码",
+    baidu_sign_in: "扫码登录百度网盘",
+    baidu_disconnect: "断开百度授权",
+    baidu_qr_alt: "百度网盘登录二维码",
+    baidu_login: "请先扫码登录百度网盘。",
+    baidu_loading: "正在请求百度网盘…",
+    baidu_waiting: "用百度网盘 App 扫码并在手机上确认。",
+    baidu_scanned: "已扫码，请在手机上确认。",
+    baidu_connected: "这台 PS5 已连接百度网盘。",
+    baidu_expired: "二维码已失效，请重新扫码登录。",
+    baidu_browse: "查看分享文件",
+    baidu_busy: "百度网盘正在处理另一项请求，请稍后重试。",
+    baidu_network: "PS5 暂时无法连接百度网盘，请重试。",
+    baidu_provider: "百度网盘返回异常，请稍后重试。",
+    baidu_auth_failed: "这次扫码未能验证百度授权，请重新登录。",
+    baidu_verification: "百度要求额外验证，请在百度网盘 App 或官网完成。",
+    baidu_download_verification: "百度网盘要求验证下载权限（9019）。请在百度网盘 App 检查是否有验证提示。",
+    baidu_share_failed: "百度拒绝读取分享，请核对分享链接和提取码。",
+    baidu_share_denied: "百度网盘拒绝访问这条分享，请核对分享链接和提取码。",
+    baidu_direct_unavailable: "百度未返回主机可用的文件直链，本次未加入下载。",
+    baidu_select: "请从当前分享中选择文件或目录。",
+    baidu_link_invalid: "请输入百度分享链接和对应的四位提取码。",
+    baidu_empty: "当前页没有文件。",
+    baidu_root: "返回分享根目录",
+    baidu_prev: "上一页",
+    baidu_next: "下一页",
+    baidu_batch: "下载所选（{count}）",
+    baidu_added: "已加入 {count} 个文件。",
+    baidu_partial: "已加入 {count} 个文件，下一项加入失败。",
+    cloud_quark: "粘贴有权访问的夸克 HTTPS 文件直链。分享页或文件夹链接需要先选定文件。",
+    cloud_relay: "粘贴 tools/cloud_file.py 生成的文件票据。下载完成前请保持桥接服务运行。",
+    cloud_link: "请输入所选网盘的 HTTPS 文件直链。",
+    cloud_secret: "请使用无需账户令牌或登录 Cookie 的临时文件链接。",
+    cloud_name: "文件名（可选）",
+    dl_more: "更多操作",
+    checking_link: "正在校验已下载数据",
+    lang_name: "简体中文",
   },
 };
 
@@ -1732,9 +2528,14 @@ function t(key, vars) {
 const $ = function (id) { return document.getElementById(id); };
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function applyLang() {
-  document.documentElement.lang = lang === "pt" ? "pt-BR" : lang;
+  document.documentElement.lang = lang === "pt" ? "pt-BR" : lang === "zh" ? "zh-Hans" : lang;
+  document.title = t("app_name");
   $("lang").value = lang;
   document.querySelectorAll("[data-t]").forEach(function (e) { e.textContent = t(e.getAttribute("data-t")); });
+  document.querySelectorAll("[data-t-label]").forEach(function (e) { e.setAttribute("aria-label", t(e.getAttribute("data-t-label"))); });
+  document.querySelectorAll("[data-t-alt]").forEach(function (e) { e.alt = t(e.getAttribute("data-t-alt")); });
+  $("url").placeholder = t("link");
+  showCloudSource();
   renderDownloads(); renderHistory(); renderExtractions(); renderFaq(); renderFs(); renderPkg(); renderCatch(); renderSaved(); settingsShown = ""; renderSettings();
   tbKeyShown = tbListShown = ""; renderTorbox();
 }
@@ -1759,7 +2560,12 @@ async function api(method, path, body) {
   const r = await fetch(path, opt);
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
-  if (!r.ok || (data && data.ok === false)) throw new Error((data && data.error) || ("HTTP " + r.status));
+  if (!r.ok || (data && data.ok === false)) {
+    const code = (data && data.error) || ("HTTP " + r.status);
+    const error = new Error(errText(code));
+    error.code = code;
+    throw error;
+  }
   return data;
 }
 
@@ -2281,15 +3087,39 @@ function artCss(b) {
 }
 /* After an update the new copy answers with another version: reload to get its page (PS5, 10 Dec) */
 let pageBuild = "";
+let pollId = 0, appliedPoll = 0;
+const pendingDownloads = new Map();
+async function downloadAction(id, send) {
+  if (pendingDownloads.has(id)) return;
+  pendingDownloads.set(id, Infinity);
+  renderDownloads();
+  try {
+    await send();
+    // Only a snapshot requested after the write can unlock this row.
+    pendingDownloads.set(id, pollId);
+  } catch (e) {
+    pendingDownloads.delete(id);
+    await modal({ title: t("job_failed", { error: errText(e.message) }), no: null });
+  }
+  await poll();
+}
 async function poll() {
+  const request = ++pollId;
   try {
     const r = await fetch("/api/state", { cache: "no-store" });
-    state = await r.json();
+    if (!r.ok) return;
+    const next = await r.json();
+    if (request <= appliedPoll || !next || !Array.isArray(next.downloads)) return;
+    appliedPoll = request;
+    pendingDownloads.forEach(function (after, id) { if (request > after) pendingDownloads.delete(id); });
+    state = next;
     const build = state.version + "/" + state.build;
     if (pageBuild && build !== pageBuild) { location.reload(); return; }
     if (!pageBuild) artCss(state.build);
     pageBuild = build;
-    if (!langFromUser && I18N[state.lang] && state.lang !== lang) { lang = state.lang; applyLang(); }
+    const consoleLang = state.lang && I18N[state.lang] ? state.lang : "";
+    const autoLang = browserLang() === "zh" ? "zh" : consoleLang || browserLang();
+    if (!langFromUser && autoLang !== lang) { lang = autoLang; applyLang(); }
     $("ver").textContent = "v" + state.version;
     renderPhone();
     renderDownloads(); renderJob(); renderExNow(); renderRestHint(); renderSettings(); renderCatch(); renderTorbox(); renderUseTb(); renderUpdate(); renderSupportAsk();
@@ -2416,18 +3246,263 @@ function readLink(text) {
   if (/\s/.test(text)) throw new Error(t("one_link"));
   return { url: text };
 }
+function readCloudLink(text, source) {
+  const link = readLink(text);
+  let url;
+  try { url = new URL(link.url); } catch (_) { throw new Error(t("cloud_link")); }
+  const host = url.hostname.toLowerCase();
+  if (source === "relay") {
+    if (link.cookie || link.auth || !/^http:\/\/\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}\/file\?ticket=[a-f0-9]{64}$/.test(link.url))
+      throw new Error(t("cloud_relay"));
+    return { url: link.url, source };
+  }
+  const under = function (domain) { return host === domain || host.endsWith("." + domain); };
+  const trusted = source === "baidu" ? under("baidu.com") || under("baidupcs.com")
+    : source === "quark" && under("quark.cn");
+  if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash || !trusted ||
+      (host === "pan.baidu.com" && !url.pathname.startsWith("/rest/")) ||
+      (host === "pan.quark.cn" && /^\/(?:s|list|drive)(?:\/|$)/i.test(url.pathname)) ||
+      url.pathname === "/") throw new Error(t("cloud_link"));
+  if (link.cookie || link.auth ||
+      Array.from(url.searchParams.keys()).some(function (key) { return /^(?:access_token|refresh_token|bduss|stoken)$/i.test(key); })) {
+    throw new Error(t("cloud_secret"));
+  }
+  return {
+    url: link.url, source, insecure: false,
+    agent: source === "baidu" ? "PS5DownloadManager pan.baidu.com" : "",
+    referer: source === "quark" ? "https://pan.quark.cn/" : ""
+  };
+}
 function addMsg(text, bad) { const m = $("add-msg"); m.hidden = !text; m.textContent = bad ? errText(text) : text || ""; m.className = "msg " + (bad ? "bad" : "ok"); }
+function baiduShareLink() {
+  return $("source").value === "baidu" && /^https:\/\/pan\.baidu\.com\/s\//i.test($("url").value.trim());
+}
+function baiduAccountSource() { return $("source").value === "baidu-account"; }
+function baiduSetupIsLocal() { return location.hostname === "127.0.0.1" || location.hostname === "localhost"; }
+function showCloudSource() {
+  const source = $("source").value, hint = $("cloud-hint");
+  hint.hidden = source === "link";
+  hint.textContent = hint.hidden ? "" : t("cloud_" + source);
+  const share = baiduShareLink(), account = baiduAccountSource();
+  $("url").hidden = $("url-label").hidden = account;
+  $("cloud-file").hidden = hint.hidden || share || account;
+  $("baidu-share").hidden = !(share || account);
+  $("baidu-share-code").hidden = account;
+  $("baidu-account-setup").hidden = !account || !baiduSetupIsLocal() || baiduConnected;
+  $("save-later").hidden = account;
+  $("start").textContent = t(account ? "baidu_account_browse" : share ? "baidu_browse" : "download");
+  renderUseTb();
+}
+let previousSource = "link", webConnections = "32";
+let baiduSession = "", baiduConnected = false, baiduWorking = false;
+let baiduAuthMode = null;
+try { baiduSession = sessionStorage.getItem("ps5dm.baidu") || ""; } catch (_) {}
+function rememberBaidu(id) {
+  baiduSession = id;
+  try {
+    if (id) sessionStorage.setItem("ps5dm.baidu", id);
+    else sessionStorage.removeItem("ps5dm.baidu");
+  } catch (_) {}
+}
+function baiduStatus(text) {
+  $("baidu-status").hidden = !text;
+  $("baidu-status").textContent = text;
+}
+function baiduControls() {
+  $("baidu-login").hidden = baiduConnected && baiduAuthMode === baiduAccountSource();
+  $("baidu-account-setup").hidden = !baiduAccountSource() || !baiduSetupIsLocal() || $("baidu-login").hidden;
+  $("baidu-login").disabled = baiduWorking;
+  $("baidu-close").hidden = !baiduSession;
+  $("baidu-close").disabled = baiduWorking;
+}
+async function baiduRequest(action, data) {
+  try {
+    return await api("POST", "/api/baidu/" + action, Object.assign({ session: baiduSession }, data || {}));
+  } catch (error) {
+    if (error.code === "baidu_login") baiduConnected = false;
+    throw error;
+  }
+}
+async function baiduWait(result, login) {
+  let delay = 400;
+  while (result.busy || (login && ["waiting", "scanned"].includes(result.state))) {
+    if (!result.busy) {
+      $("baidu-qr").hidden = !result.image;
+      if (result.image) $("baidu-qr").src = result.image;
+      const device = result.account && result.user_code;
+      if (device && $("baidu-user-code").textContent !== result.user_code) {
+        $("baidu-user-code").textContent = result.user_code;
+        $("baidu-oauth-qr").innerHTML = qrSvg("https://openapi.baidu.com/device");
+      }
+      $("baidu-oauth-device").hidden = !device;
+      baiduStatus(t(device ? "baidu_oauth_waiting" : "baidu_" + result.state));
+      delay = 1100;
+    }
+    await new Promise(function (done) { setTimeout(done, delay); });
+    result = await baiduRequest("status");
+  }
+  if (result.state === "expired") baiduConnected = false;
+  return result;
+}
+async function baiduAction(run) {
+  if (baiduWorking) return;
+  baiduWorking = true;
+  baiduControls();
+  $("start").disabled = true;
+  baiduStatus(t("baidu_loading"));
+  try { await run(); }
+  catch (e) { baiduStatus(e.message); }
+  finally {
+    $("baidu-qr").hidden = true;
+    $("baidu-qr").removeAttribute("src");
+    $("baidu-oauth-device").hidden = true;
+    $("baidu-user-code").textContent = "";
+    baiduWorking = false;
+    $("start").disabled = false;
+    baiduControls();
+  }
+}
+$("baidu-login").onclick = function () {
+  baiduAction(async function () {
+    const account = baiduAccountSource();
+    if (account && !baiduSetupIsLocal()) throw new Error(t("baidu_oauth_local"));
+    const params = account ? {account, key: $("baidu-key").value.trim(), secret: $("baidu-secret").value.trim()} : {};
+    $("baidu-secret").value = "";
+    const started = await baiduRequest("start", params);
+    rememberBaidu(started.session);
+    const state = await baiduWait(started, true);
+    baiduConnected = state.state === "connected";
+    baiduAuthMode = !!state.account;
+    baiduStatus(state.notice ? errText(state.notice) : t("baidu_" + state.state));
+  });
+};
+$("baidu-close").onclick = function () {
+  baiduAction(async function () {
+    try { await baiduRequest("close"); }
+    finally {
+      rememberBaidu("");
+      baiduConnected = false;
+      $("baidu-files").textContent = "";
+      baiduStatus("");
+    }
+  });
+};
+function baiduList(parameters) {
+  baiduAction(async function () {
+    $("baidu-files").textContent = "";
+    if (!baiduSession) { baiduStatus(t("baidu_login")); return; }
+    const session = await baiduWait(await baiduRequest("status"), false);
+    if (session.state !== "connected" || !!session.account !== baiduAccountSource()) {
+      baiduConnected = false;
+      baiduStatus(t("baidu_login"));
+      return;
+    }
+    baiduConnected = true;
+    baiduAuthMode = !!session.account;
+    const result = await baiduWait(await baiduRequest("list", parameters), false);
+    if (result.notice) throw new Error(errText(result.notice));
+    baiduStatus(t("baidu_connected"));
+    renderBaiduFiles(result);
+  });
+}
+function renderBaiduFiles(result) {
+  const list = $("baidu-files"), chosen = new Set();
+  const added = new Set();
+  const controls = el("div", "row");
+  if (result.inside) controls.appendChild(actionBtn(t("baidu_root"), function () { baiduList({ id: "root" }); }));
+  if (result.page > 1) controls.appendChild(actionBtn(t("baidu_prev"), function () { baiduList({ page: result.page - 1 }); }));
+  if (result.next) controls.appendChild(actionBtn(t("baidu_next"), function () { baiduList({ page: result.page + 1 }); }));
+  list.appendChild(controls);
+  const download = actionBtn(t("baidu_batch", { count: 0 }), function () {
+    if (!dlFolder) { baiduStatus(t("need_folder")); return; }
+    const dir = dlFolder, connections = Number($("conns").value);
+    baiduAction(async function () {
+      let count = 0;
+      try {
+        for (const id of chosen) {
+          const queued = await baiduWait(await baiduRequest("add", { id, dir, connections }), false);
+          if (queued.notice) throw new Error(errText(queued.notice));
+          if (!queued.added) throw new Error(t("baidu_direct_unavailable"));
+          added.add(id);
+          chosen.delete(id);
+          count++;
+        }
+        baiduStatus(t("baidu_added", { count }));
+      } catch (err) {
+        throw new Error((count ? t("baidu_partial", { count }) + " " : "") + err.message);
+      } finally {
+        list.querySelectorAll("input[type=checkbox]").forEach(function (input) {
+          if (added.has(input.value)) { input.checked = false; input.disabled = true; }
+        });
+        syncDownload();
+        poll();
+      }
+    });
+  }, "primary");
+  function syncDownload() {
+    download.textContent = t("baidu_batch", { count: chosen.size });
+    download.disabled = !chosen.size;
+  }
+  for (const item of result.items) {
+    const row = el("div", "row");
+    if (item.directory) {
+      row.appendChild(actionBtn("📁 " + item.name, function () { baiduList({ id: item.id }); }));
+    } else {
+      const label = el("label", "row");
+      const check = el("input");
+      check.type = "checkbox";
+      check.value = item.id;
+      check.disabled = !(item.size > 0);
+      check.onchange = function () {
+        if (check.checked) chosen.add(item.id); else chosen.delete(item.id);
+        syncDownload();
+      };
+      label.append(check, el("span", "", item.name + " · " + fmtBytes(item.size)));
+      row.appendChild(label);
+    }
+    list.appendChild(row);
+  }
+  if (!result.items.length) list.appendChild(el("p", "msg", t("baidu_empty")));
+  list.appendChild(download);
+  syncDownload();
+}
+$("source").onchange = function () {
+  const source = $("source").value;
+  if (previousSource === "link" && source !== "link") {
+    webConnections = $("conns").value;
+    $("conns").value = String(Math.min(4, Number(webConnections)));
+  } else if (source === "link") $("conns").value = webConnections;
+  previousSource = source;
+  $("baidu-files").textContent = "";
+  showCloudSource();
+  baiduControls();
+  addMsg("");
+};
 $("start").onclick = async function () {
+  if (baiduAccountSource()) {
+    baiduList({ id: "root" });
+    return;
+  }
   const url = $("url").value.trim();
   if (!url) { addMsg(t("need_url"), true); return; }
+  if (baiduShareLink()) {
+    baiduList({ url, code: $("baidu-code").value.trim() });
+    return;
+  }
   if (!dlFolder) { addMsg(t("need_folder"), true); return; }
-  const magnet = /^magnet:/i.test(url), viaTb = magnet || (!$("use-tb-row").hidden && $("use-tb").checked);
+  const source = $("source").value;
+  const magnet = source === "link" && /^magnet:/i.test(url), viaTb = source === "link" && (magnet || (!$("use-tb-row").hidden && $("use-tb").checked));
   if (magnet && state && state.settings && !state.settings.torbox) { addMsg(t("tb_need_key"), true); $("tb-card").open = true; return; }
   $("start").disabled = true;
   try {
     if (viaTb) await api("POST", "/api/torbox", { link: url, dir: dlFolder, connections: parseInt($("conns").value, 10) });
-    else await api("POST", "/api/downloads", Object.assign({ dir: dlFolder, connections: parseInt($("conns").value, 10) }, readLink(url)));
+    else {
+      const link = source === "link" ? readLink(url) : readCloudLink(url, source);
+      if (source !== "link") link.name = $("cloud-name").value.trim();
+      await api("POST", "/api/downloads", Object.assign({ dir: dlFolder, connections: parseInt($("conns").value, 10) }, link));
+    }
     $("url").value = "";
+    $("cloud-name").value = "";
     $("use-tb").checked = false; renderUseTb();
     addMsg(t("added"), false);
     setTimeout(function () { addMsg(""); }, 3000);
@@ -2437,14 +3512,20 @@ $("start").onclick = async function () {
 };
 /* A magnet link only goes through TorBox; any other link only when asked */
 function renderUseTb() {
-  const has = !!(state && state.settings && state.settings.torbox), magnet = /^magnet:/i.test($("url").value.trim());
+  const has = !!(state && state.settings && state.settings.torbox) && $("source").value === "link", magnet = /^magnet:/i.test($("url").value.trim());
   $("use-tb-row").hidden = !has;
   $("use-tb").disabled = magnet;
   if (magnet) $("use-tb").checked = true;
 }
 $("url").addEventListener("input", function () {
+  if ($("source").value === "link" && /^https:\/\/pan\.baidu\.com\/s\//i.test($("url").value.trim())) {
+    $("source").value = "baidu";
+    $("source").onchange();
+  }
   if (!/^magnet:/i.test($("url").value.trim()) && $("use-tb").disabled) $("use-tb").checked = false;
-  renderUseTb();
+  $("baidu-files").textContent = "";
+  showCloudSource();
+  baiduControls();
 });
 $("pick-folder").onclick = async function () {
   const path = await pickFolder(dlFolder);
@@ -2468,6 +3549,7 @@ function progressBar(status, pct) {
 
 function renderDownloads() {
   const list = $("dl-list"); if (!list) return;
+  const expanded = new Set(Array.from(list.querySelectorAll("details[open]"), item => item.dataset.id));
   list.innerHTML = "";
   const items = state && state.downloads ? state.downloads.filter(function (d) { return d.state !== "done"; }).reverse() : [];
   const live = $("live-strip"), active = items.find(function (d) { return d.state === "running"; });
@@ -2489,7 +3571,7 @@ function renderDownloads() {
     const box = el("div", "dl");
     const title = el("div", "name", d.name || d.host);
     const page = d.state === "failed" && pageOpen(d.id);
-    title.appendChild(el("span", "badge " + (page ? "running" : d.state), t(page ? "st_page" : "st_" + d.state)));
+    title.appendChild(el("span", "badge " + (page ? "running" : d.state), t(d.checking ? "checking_link" : page ? "st_page" : "st_" + d.state)));
     box.appendChild(title);
     const pct = d.size > 0 ? Math.min(100, d.done * 100 / d.size) : 0;
     box.appendChild(progressBar(page ? "running" : d.state, pct));
@@ -2511,24 +3593,37 @@ function renderDownloads() {
     if (d.state === "failed" && d.error && !page) { if (d.page_error) box.appendChild(el("p", "msg bad", t("page_error"))); else errBox(box, d.error); }
     const a = el("div", "actions");
     const id = d.id;
-    if (d.state === "running" || d.state === "queued") a.appendChild(actionBtn(t("pause"), function () { act(function () { return api("POST", "/api/downloads/" + id + "/pause"); }); }));
-    if (d.state === "paused") a.appendChild(actionBtn(t("resume"), function () { act(function () { return api("POST", "/api/downloads/" + id + "/resume"); }); }, "primary"));
+    if (pendingDownloads.has(id)) {
+      box.appendChild(el("span", "badge", t("baidu_loading")));
+      list.appendChild(box);
+      return;
+    }
+    if (d.state === "running" || d.state === "queued") a.appendChild(actionBtn(t("pause"), function () { return downloadAction(id, function () { return api("POST", "/api/downloads/" + id + "/pause"); }); }));
+    if (d.state === "paused") a.appendChild(actionBtn(t("resume"), function () { return downloadAction(id, function () { return api("POST", "/api/downloads/" + id + "/resume"); }); }, "primary"));
     if (d.state === "failed" && d.page_error && !page) a.appendChild(actionBtn(t("open_page"), function () { openPage(id); }, "primary"));
-    if (d.state === "failed" && !page) a.appendChild(actionBtn(t("retry"), function () { act(function () { return api("POST", "/api/downloads/" + id + "/retry", {}); }); }, d.page_error ? "" : "primary"));
-    if (d.state === "paused" || (d.state === "failed" && !page)) a.appendChild(actionBtn(t("new_link"), async function () {
+    if (d.state === "failed" && !page) a.appendChild(actionBtn(t("retry"), function () { return downloadAction(id, function () { return api("POST", "/api/downloads/" + id + "/retry", {}); }); }, d.page_error ? "" : "primary"));
+    const more = el("details", "dl-more");
+    more.dataset.id = String(id);
+    more.open = expanded.has(String(id));
+    more.appendChild(el("summary", "btn small", t("dl_more")));
+    if (d.state === "paused" || (d.state === "failed" && !page)) more.appendChild(actionBtn(t("new_link"), async function () {
       const url = await modal({ title: t("new_link_t", { name: d.name || d.host }), input: "", multiline: true, hint: t("new_link_hint"), yes: t("save") });
-      if (url && url.trim()) act(function () { return api("POST", "/api/downloads/" + id + "/url", readLink(url.trim())); });
+      if (url && url.trim()) return downloadAction(id, function () {
+        const link = d.source && d.source !== "link" ? readCloudLink(url.trim(), d.source) : readLink(url.trim());
+        return api("POST", "/api/downloads/" + id + "/url", link);
+      });
     }));
     {
-      a.appendChild(actionBtn(t("cancel"), async function () {
+      more.appendChild(actionBtn(t("cancel"), async function () {
         const ok = await modal({ title: t("confirm_cancel_t"), text: t("confirm_cancel", { name: d.name || d.host, done: fmtBytes(d.done) }),
           yes: t("yes_cancel"), no: t("keep"), danger: true });
-        if (ok) act(async function () {
+        if (ok) return downloadAction(id, async function () {
           if (pageOpen(id)) await api("POST", "/api/catch/cancel");
           await api("DELETE", "/api/downloads/" + id);
         });
       }, "danger"));
     }
+    a.appendChild(more);
     box.appendChild(a);
     list.appendChild(box);
   });
@@ -2856,12 +3951,42 @@ const ERR_EXACT = [
   [/^this is not a TorBox key/, "tb_not_key"],
   [/^the torrent is no longer in the TorBox account$/, "tb_gone"]
 ];
+const ERRORS_ZH = new Map([
+  ["unknown download source", "无法识别下载来源。"],
+  ["the link must start with http:// or https://", "链接必须以 http:// 或 https:// 开头。"],
+  ["the list is full", "下载列表已满。"],
+  ["the link opens a web page, not a file", "链接打开的是网页，请提供文件直链。"],
+  ["use a valid link for this source without account credentials", "请提供所选网盘无需账户凭据即可访问的文件直链。"],
+  ["do not send account credentials to the download manager", "请勿把账户令牌或登录 Cookie 发送给下载器。"],
+  ["pause the download before changing its link", "请先暂停下载，再更换链接。"],
+  ["the new link could not be verified against the saved download; partial file kept", "新链接无法与已保存的下载数据核对一致，已保留断点文件。"],
+  ["the download link does not match its configured source", "下载链接与所选来源不匹配。"],
+  ["HTTPS verification refused a redirect to HTTP", "HTTPS 校验已拒绝重定向到明文 HTTP。"],
+  ["the download redirected outside its configured source", "下载重定向到了所选来源之外的地址。"],
+  ["invalid file name", "文件名无效。"],
+  ["invalid name", "名称无效。"],
+  ["a file or folder with that name exists", "已有同名文件或文件夹。"],
+  ["folder outside the allowed drives", "此目录不在允许访问的存储设备上。"],
+  ["the folder is outside the allowed drives", "此目录不在允许访问的存储设备上。"],
+  ["the target folder is outside the allowed drives", "目标目录不在允许访问的存储设备上。"],
+  ["the archive was not found in the allowed drives", "在允许访问的存储设备中找不到该压缩包。"],
+  ["another file operation is running", "另一个文件操作正在执行。"],
+  ["a download or an installation is using it", "正在下载或安装的任务占用了此文件。"],
+  ["nothing selected, or too many items", "未选择文件，或所选项目太多。"],
+  ["a folder cannot go inside itself", "不能将文件夹移动到自身或其子目录。"],
+  ["the file is incomplete or damaged", "文件不完整或已损坏。"],
+  ["a dictionary this large is not supported", "解压器暂不支持该压缩包的字典大小。"],
+  ["the archive could not be read from the drive", "无法从存储设备读取压缩包。"],
+  ["password needed", "需要解压密码。"],
+  ["wrong password", "解压密码错误。"],
+]);
 /* ctx "extract" says the space was asked for by an extraction */
 function errText(s, ctx) {
   s = s || "";
+  if (/^baidu_[a-z_]+$/.test(s)) return t(s);
   for (let i = 0; i < ERR_RULES.length; i++) { const r = ERR_RULES[i](s, ctx); if (r) return t(r[0], r[1]); }
   for (let i = 0; i < ERR_EXACT.length; i++) if (ERR_EXACT[i][0].test(s)) return t(ERR_EXACT[i][1]);
-  return s;
+  return lang === "zh" ? ERRORS_ZH.get(s) || s : s;
 }
 /* The friendly error, with the payload's own words under it for a report */
 function errBox(box, s, ctx) {

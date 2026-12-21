@@ -4,7 +4,7 @@ const fs = require("fs");
 const html = fs.readFileSync(__dirname + "/../web/index.html", "utf8");
 const from = html.indexOf("function shellWords("), to = html.indexOf("function addMsg(");
 const t = (key) => key;
-const { parseCurl, readLink } = new Function("t", html.slice(from, to) + "; return { parseCurl: parseCurl, readLink: readLink };")(t);
+const { parseCurl, readLink, readCloudLink } = new Function("t", html.slice(from, to) + "; return { parseCurl, readLink, readCloudLink };")(t);
 
 let checks = 0, failures = 0;
 function check(ok, what) { checks++; if (!ok) { failures++; console.log("FAIL: " + what); } }
@@ -58,9 +58,30 @@ function test_readLink_takes_one_link() {
   check(readLink("curl 'https://x.example/f' -H 'Cookie: a=1'").cookie === "a=1", "a cURL command still works");
 }
 
+function test_readCloudLink_accepts_only_authorised_file_links() {
+  const baidu = readCloudLink("https://cdn.baidupcs.com/file/thing?sign=abc", "baidu");
+  const quark = readCloudLink("https://drive-pc.quark.cn/file/thing?token=abc", "quark");
+  check(baidu.insecure === false && baidu.agent.includes("pan.baidu.com"), "Baidu uses verified HTTPS and its required agent");
+  check(quark.insecure === false && quark.referer === "https://pan.quark.cn/", "Quark uses verified HTTPS and its drive referer");
+  for (const [text, source, expected] of [
+    ["https://pan.baidu.com/s/one", "baidu", "cloud_link"],
+    ["https://pan.quark.cn/s/one", "quark", "cloud_link"],
+    ["http://drive.quark.cn/file/one", "quark", "cloud_link"],
+    ["https://quark.cn.example.org/file/one", "quark", "cloud_link"],
+    ["https://name:secret@drive.quark.cn/file/one", "quark", "cloud_link"],
+    ["https://cdn.baidupcs.com/file/one?%61ccess_token=secret", "baidu", "cloud_secret"],
+    ["curl 'https://drive.quark.cn/file/one' -H 'Cookie: session=secret'", "quark", "cloud_secret"],
+  ]) {
+    let message = "";
+    try { readCloudLink(text, source); } catch (e) { message = e.message; }
+    check(message === expected, expected + ": " + source);
+  }
+}
+
 test_parseCurl_chrome_cmd_gives_link_and_headers();
 test_parseCurl_chrome_bash_gives_link_and_headers();
 test_parseCurl_bad_commands_say_why();
 test_readLink_takes_one_link();
+test_readCloudLink_accepts_only_authorised_file_links();
 console.log("test_curl: " + checks + " checks, " + failures + " failures");
 process.exit(failures ? 1 : 0);
