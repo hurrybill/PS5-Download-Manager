@@ -911,7 +911,7 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
       <div class="scene-art" aria-hidden="true">
         <svg class="electric-mark" viewBox="76 97 348 322"><path fill="currentColor" fill-rule="evenodd" d="M127 98H284C475 98 466 417 251 417H77ZM217 161H300L289 265H353L251 367 151 265H206Z"/></svg>
       </div>
-      <div class="pair">
+      <div class="pair" id="phone-online">
         <div class="qr" id="qr" aria-hidden="true"></div>
         <div>
           <h2 data-t="phone_title"></h2>
@@ -920,7 +920,13 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
           <button class="by-hand" id="by-hand" data-t="by_hand" hidden></button>
         </div>
       </div>
-      <p class="or"><span data-t="phone_or"></span> <span class="addr" id="phone-addr"></span></p>
+      <div class="pair" id="phone-offline" hidden>
+        <div>
+          <h2 data-t="offline_title"></h2>
+          <p class="hint" data-t="offline_text"></p>
+        </div>
+      </div>
+      <p class="or" id="phone-or"><span data-t="phone_or"></span> <span class="addr" id="phone-addr"></span></p>
       <div class="live-strip dl" id="live-strip" hidden></div>
       <button class="scroll-more" id="scroll-more" type="button" aria-label="Scroll down"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
     </div>
@@ -1112,7 +1118,7 @@ const I18N = {
     pick_title: "Choose the folder", pick_this: "Use this folder", folder_set: "Downloads will go to {path}",
     exit: "Stop the payload", confirm_exit_t: "Stop PS5 Download Manager?", confirm_exit: "Running downloads are saved and resume on the next start.",
     yes_exit: "Stop", stopped: "The payload stopped. Send the ELF again to use it.", offline: "No answer from the PS5.",
-    phone_title: "Paste the link on your phone", phone_1: "Point the phone's camera at the code.", phone_2: "Paste the link on the page that opens.",
+    phone_title: "Paste the link on your phone", offline_title: "No network connection", offline_text: "The PS5 is not connected to a network and is offline for downloading files.", phone_1: "Point the phone's camera at the code.", phone_2: "Paste the link on the page that opens.",
     phone_3: "Press Download. The PS5 does the rest.", phone_or: "or go to", phone_on: "✓ Phone connected. Paste the link there.", by_hand: "Type with the controller",
     history: "History", hist_all: "All", no_history: "Finished downloads and extractions show up here.",
     h_done: "on the PS5", h_missing: "not found", h_deleted: "deleted", h_cancelled: "cancelled",
@@ -1209,7 +1215,7 @@ const I18N = {
     pick_title: "Escolha a pasta", pick_this: "Usar esta pasta", folder_set: "Os downloads vão para {path}",
     exit: "Parar o payload", confirm_exit_t: "Parar o PS5 Download Manager?", confirm_exit: "Os downloads em andamento são salvos e continuam no próximo início.",
     yes_exit: "Parar", stopped: "O payload parou. Mande o ELF de novo para usar.", offline: "O PS5 não responde.",
-    phone_title: "Cole o link pelo celular", phone_1: "Aponte a câmera do celular para o código.", phone_2: "Cole o link na página que abrir.",
+    phone_title: "Cole o link pelo celular", offline_title: "Sem conexão de rede", offline_text: "O PS5 não está conectado à rede e está offline para download de arquivos.", phone_1: "Aponte a câmera do celular para o código.", phone_2: "Cole o link na página que abrir.",
     phone_3: "Aperte Baixar. O PS5 faz o resto.", phone_or: "ou acesse", phone_on: "✓ Celular conectado. Cole o link por lá.", by_hand: "Digitar com o controle",
     history: "Histórico", hist_all: "Todos", no_history: "Downloads concluídos e extrações aparecem aqui.",
     h_done: "no PS5", h_missing: "não encontrado", h_deleted: "excluído", h_cancelled: "cancelado",
@@ -1306,7 +1312,7 @@ const I18N = {
     pick_title: "Elige la carpeta", pick_this: "Usar esta carpeta", folder_set: "Las descargas irán a {path}",
     exit: "Detener el payload", confirm_exit_t: "¿Detener PS5 Download Manager?", confirm_exit: "Las descargas en curso se guardan y siguen en el próximo inicio.",
     yes_exit: "Detener", stopped: "El payload se detuvo. Envía el ELF de nuevo para usarlo.", offline: "La PS5 no responde.",
-    phone_title: "Pega el enlace en el móvil", phone_1: "Apunta la cámara del móvil al código.", phone_2: "Pega el enlace en la página que se abre.",
+    phone_title: "Pega el enlace en el móvil", offline_title: "Sin conexión de red", offline_text: "La PS5 no está conectada a la red y está sin conexión para descargar archivos.", phone_1: "Apunta la cámara del móvil al código.", phone_2: "Pega el enlace en la página que se abre.",
     phone_3: "Pulsa Descargar. La PS5 hace el resto.", phone_or: "o entra en", phone_on: "✓ Móvil conectado. Pega el enlace allí.", by_hand: "Escribir con el mando",
     history: "Historial", hist_all: "Todo", no_history: "Las descargas terminadas y extracciones aparecen aquí.",
     h_done: "en la PS5", h_missing: "no encontrado", h_deleted: "borrado", h_cancelled: "cancelado",
@@ -1403,7 +1409,7 @@ const I18N = {
     pick_title: "Choisissez le dossier", pick_this: "Utiliser ce dossier", folder_set: "Les téléchargements iront dans {path}",
     exit: "Arrêter le payload", confirm_exit_t: "Arrêter PS5 Download Manager ?", confirm_exit: "Les téléchargements en cours sont enregistrés et reprennent au prochain démarrage.",
     yes_exit: "Arrêter", stopped: "Le payload s'est arrêté. Renvoyez l'ELF pour l'utiliser.", offline: "La PS5 ne répond pas.",
-    phone_title: "Collez le lien sur votre téléphone", phone_1: "Visez le code avec l'appareil photo du téléphone.", phone_2: "Collez le lien sur la page qui s'ouvre.",
+    phone_title: "Collez le lien sur votre téléphone", offline_title: "Aucune connexion réseau", offline_text: "La PS5 n'est pas connectée au réseau et est hors ligne pour télécharger des fichiers.", phone_1: "Visez le code avec l'appareil photo du téléphone.", phone_2: "Collez le lien sur la page qui s'ouvre.",
     phone_3: "Appuyez sur Télécharger. La PS5 fait le reste.", phone_or: "ou allez sur", phone_on: "✓ Téléphone connecté. Collez le lien là-bas.", by_hand: "Saisir avec la manette",
     history: "Historique", hist_all: "Tout", no_history: "Les téléchargements terminés et extractions apparaissent ici.",
     h_done: "sur la PS5", h_missing: "introuvable", h_deleted: "supprimé", h_cancelled: "annulé",
@@ -1500,7 +1506,7 @@ const I18N = {
     pick_title: "Ordner wählen", pick_this: "Diesen Ordner verwenden", folder_set: "Downloads landen in {path}",
     exit: "Payload beenden", confirm_exit_t: "PS5 Download Manager beenden?", confirm_exit: "Laufende Downloads werden gespeichert und beim nächsten Start fortgesetzt.",
     yes_exit: "Beenden", stopped: "Der Payload wurde beendet. Sende die ELF erneut, um ihn zu nutzen.", offline: "Die PS5 antwortet nicht.",
-    phone_title: "Link am Handy einfügen", phone_1: "Richte die Handykamera auf den Code.", phone_2: "Füge den Link auf der Seite ein, die sich öffnet.",
+    phone_title: "Link am Handy einfügen", offline_title: "Keine Netzwerkverbindung", offline_text: "Die PS5 ist nicht mit einem Netzwerk verbunden und zum Herunterladen von Dateien offline.", phone_1: "Richte die Handykamera auf den Code.", phone_2: "Füge den Link auf der Seite ein, die sich öffnet.",
     phone_3: "Tippe auf Herunterladen. Die PS5 erledigt den Rest.", phone_or: "oder öffne", phone_on: "✓ Handy verbunden. Füge den Link dort ein.", by_hand: "Mit dem Controller tippen",
     history: "Verlauf", hist_all: "Alle", no_history: "Fertige Downloads und Entpackungen erscheinen hier.",
     h_done: "auf der PS5", h_missing: "nicht gefunden", h_deleted: "gelöscht", h_cancelled: "abgebrochen",
@@ -1597,7 +1603,7 @@ const I18N = {
     pick_title: "Выберите папку", pick_this: "Выбрать эту папку", folder_set: "Загрузки будут сохраняться в {path}",
     exit: "Остановить payload", confirm_exit_t: "Остановить PS5 Download Manager?", confirm_exit: "Текущие загрузки сохранятся и продолжатся при следующем запуске.",
     yes_exit: "Остановить", stopped: "Payload остановлен. Отправьте ELF снова, чтобы им пользоваться.", offline: "PS5 не отвечает.",
-    phone_title: "Вставьте ссылку на телефоне", phone_1: "Наведите камеру телефона на код.", phone_2: "Вставьте ссылку на открывшейся странице.",
+    phone_title: "Вставьте ссылку на телефоне", offline_title: "Нет подключения к сети", offline_text: "PS5 не подключена к сети и находится в автономном режиме для загрузки файлов.", phone_1: "Наведите камеру телефона на код.", phone_2: "Вставьте ссылку на открывшейся странице.",
     phone_3: "Нажмите Скачать. Остальное сделает PS5.", phone_or: "или откройте", phone_on: "✓ Телефон подключён. Вставьте ссылку там.", by_hand: "Ввести с геймпада",
     history: "История", hist_all: "Все", no_history: "Здесь появятся завершённые загрузки и распаковки.",
     h_done: "на PS5", h_missing: "не найден", h_deleted: "удалён", h_cancelled: "отменён",
@@ -1694,7 +1700,7 @@ const I18N = {
     pick_title: "フォルダーを選択", pick_this: "このフォルダーを使う", folder_set: "ダウンロード先: {path}",
     exit: "ペイロードを停止", confirm_exit_t: "PS5 Download Manager を停止しますか？", confirm_exit: "実行中のダウンロードは保存され、次回起動時に再開します。",
     yes_exit: "停止", stopped: "ペイロードは停止しました。使うには ELF をもう一度送信してください。", offline: "PS5 が応答しません。",
-    phone_title: "スマホでリンクを貼り付け", phone_1: "スマホのカメラでコードを読み取ってください。", phone_2: "開いたページにリンクを貼り付けてください。",
+    phone_title: "スマホでリンクを貼り付け", offline_title: "ネットワーク未接続", offline_text: "PS5 がネットワークに接続されていないため、ファイルのダウンロードはオフラインです。", phone_1: "スマホのカメラでコードを読み取ってください。", phone_2: "開いたページにリンクを貼り付けてください。",
     phone_3: "ダウンロードを押せば、あとは PS5 が行います。", phone_or: "または次を開く:", phone_on: "✓ スマホが接続されました。そちらにリンクを貼り付けてください。", by_hand: "コントローラーで入力",
     history: "履歴", hist_all: "すべて", no_history: "完了したダウンロードや展開がここに表示されます。",
     h_done: "PS5 内", h_missing: "見つかりません", h_deleted: "削除済み", h_cancelled: "キャンセル済み",
@@ -1992,12 +1998,15 @@ const TV = location.hostname === "127.0.0.1" || /PlayStation/.test(navigator.use
 document.body.classList.toggle("tv", TV); $("new-card").hidden = TV; $("dl-side").hidden = TV;
 let qrFor = "", byHand = false;
 function renderPhone() {
-  const addr = state && state.address, hide = TV && !!addr && !byHand;
-  $("phone-card").hidden = !addr;
-  $("phone-on").hidden = !TV || !state.phone;
+  const addr = state && state.address, offline = TV && !addr, hide = TV && (!byHand || offline);
+  $("phone-card").hidden = !addr && !TV;
+  $("phone-online").hidden = !addr;
+  $("phone-or").hidden = !addr;
+  $("phone-offline").hidden = !offline;
+  $("phone-on").hidden = !TV || !addr || !state.phone;
   $("new-card").hidden = hide;
   $("dl-side").hidden = hide;
-  $("by-hand").hidden = !hide;
+  $("by-hand").hidden = !hide || offline;
   if (!addr || addr === qrFor) return;
   qrFor = addr;
   $("qr").innerHTML = qrSvg(addr);
