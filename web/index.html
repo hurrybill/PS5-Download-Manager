@@ -965,7 +965,7 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
           <div class="row" style="margin-top:6px;align-items:flex-start">
             <div class="grow">
               <label for="conns" data-t="connections"></label>
-              <select id="conns"><option value="0" selected data-t="conns_auto"></option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32">32</option><option value="64">64</option></select>
+              <select id="conns"><option value="0" data-t="conns_auto"></option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32" selected>32</option><option value="64">64</option></select>
             </div>
             <div class="grow">
               <label for="limit" data-t="limit"></label>
@@ -1150,7 +1150,7 @@ const I18N = {
     st_queued: "queued", st_running: "downloading", st_paused: "paused", st_done: "done", st_failed: "failed", st_page: "page open on the TV",
     of: "{done} of {size}", unknown_size: "{done} (size unknown)",
     speed: "Speed", average: "Average", left: "Time left", conns: "Connections",
-    conns_auto: "Automatic (recommended)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} open of {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatic", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} open of {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} open of {asked}", conns_accepted: "server took {n}", conns_refused: "{n} refused", no_ranges: "1 (the server cannot split)",
     saved_in: "Folder",
     pause: "Pause", resume: "Resume", cancel: "Cancel", retry: "Try again",
@@ -1261,7 +1261,7 @@ const I18N = {
     st_queued: "na fila", st_running: "baixando", st_paused: "pausado", st_done: "concluído", st_failed: "falhou", st_page: "página aberta na TV",
     of: "{done} de {size}", unknown_size: "{done} (tamanho desconhecido)",
     speed: "Velocidade", average: "Média", left: "Falta", conns: "Conexões",
-    conns_auto: "Automático (recomendado)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abertas de {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automático", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abertas de {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} abertas de {asked}", conns_accepted: "servidor aceitou {n}", conns_refused: "{n} recusadas", no_ranges: "1 (o servidor não divide)",
     saved_in: "Pasta",
     pause: "Pausar", resume: "Continuar", cancel: "Cancelar", retry: "Tentar de novo",
@@ -1372,7 +1372,7 @@ const I18N = {
     st_queued: "en cola", st_running: "descargando", st_paused: "en pausa", st_done: "terminado", st_failed: "falló", st_page: "página abierta en la TV",
     of: "{done} de {size}", unknown_size: "{done} (tamaño desconocido)",
     speed: "Velocidad", average: "Media", left: "Tiempo restante", conns: "Conexiones",
-    conns_auto: "Automático (recomendado)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abiertas de {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automático", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abiertas de {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} abiertas de {asked}", conns_accepted: "el servidor aceptó {n}", conns_refused: "{n} rechazadas", no_ranges: "1 (el servidor no puede dividir)",
     saved_in: "Carpeta",
     pause: "Pausar", resume: "Reanudar", cancel: "Cancelar", retry: "Reintentar",
@@ -1483,7 +1483,7 @@ const I18N = {
     st_queued: "en attente", st_running: "en cours", st_paused: "en pause", st_done: "terminé", st_failed: "échec", st_page: "page ouverte sur la TV",
     of: "{done} sur {size}", unknown_size: "{done} (taille inconnue)",
     speed: "Vitesse", average: "Moyenne", left: "Temps restant", conns: "Connexions",
-    conns_auto: "Automatique (recommandé)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} ouvertes sur {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatique", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} ouvertes sur {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} ouvertes sur {asked}", conns_accepted: "le serveur en a pris {n}", conns_refused: "{n} refusées", no_ranges: "1 (le serveur ne peut pas découper)",
     saved_in: "Dossier",
     pause: "Pause", resume: "Reprendre", cancel: "Annuler", retry: "Réessayer",
@@ -1594,7 +1594,7 @@ const I18N = {
     st_queued: "wartet", st_running: "lädt", st_paused: "pausiert", st_done: "fertig", st_failed: "fehlgeschlagen", st_page: "Seite auf dem TV geöffnet",
     of: "{done} von {size}", unknown_size: "{done} (Größe unbekannt)",
     speed: "Geschwindigkeit", average: "Durchschnitt", left: "Restzeit", conns: "Verbindungen",
-    conns_auto: "Automatisch (empfohlen)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} offen von {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatisch", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} offen von {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} offen von {asked}", conns_accepted: "Server hat {n} angenommen", conns_refused: "{n} abgelehnt", no_ranges: "1 (Server kann nicht aufteilen)",
     saved_in: "Ordner",
     pause: "Pause", resume: "Fortsetzen", cancel: "Abbrechen", retry: "Erneut versuchen",
@@ -1705,7 +1705,7 @@ const I18N = {
     st_queued: "в очереди", st_running: "загружается", st_paused: "на паузе", st_done: "готово", st_failed: "ошибка", st_page: "страница открыта на ТВ",
     of: "{done} из {size}", unknown_size: "{done} (размер неизвестен)",
     speed: "Скорость", average: "Средняя", left: "Осталось", conns: "Соединения",
-    conns_auto: "Автоматически (рекомендуется)", conns_auto_short: "Авто", conns_auto_val: "Авто · {active} открыто из {asked}", conns_auto_idle: "Авто ({n})",
+    conns_auto: "Автоматически", conns_auto_short: "Авто", conns_auto_val: "Авто · {active} открыто из {asked}", conns_auto_idle: "Авто ({n})",
     conns_val: "{active} открыто из {asked}", conns_accepted: "сервер принял {n}", conns_refused: "{n} отклонено", no_ranges: "1 (сервер не умеет делить)",
     saved_in: "Папка",
     pause: "Пауза", resume: "Продолжить", cancel: "Отменить", retry: "Повторить",
@@ -1816,7 +1816,7 @@ const I18N = {
     st_queued: "待機中", st_running: "ダウンロード中", st_paused: "一時停止", st_done: "完了", st_failed: "失敗", st_page: "TVでページを表示中",
     of: "{done} / {size}", unknown_size: "{done}（サイズ不明）",
     speed: "速度", average: "平均", left: "残り時間", conns: "接続数",
-    conns_auto: "自動（推奨）", conns_auto_short: "自動", conns_auto_val: "自動 · {asked} 本中 {active} 本が接続中", conns_auto_idle: "自動（{n} 本）",
+    conns_auto: "自動", conns_auto_short: "自動", conns_auto_val: "自動 · {asked} 本中 {active} 本が接続中", conns_auto_idle: "自動（{n} 本）",
     conns_val: "{asked} 本中 {active} 本が接続中", conns_accepted: "サーバーが {n} 本を受け入れ", conns_refused: "{n} 本が拒否", no_ranges: "1（サーバーが分割に非対応）",
     saved_in: "フォルダー",
     pause: "一時停止", resume: "再開", cancel: "キャンセル", retry: "再試行",

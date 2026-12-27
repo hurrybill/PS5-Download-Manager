@@ -20,7 +20,7 @@ If PS5 Download Manager helps you, you can support it on [Ko-fi](https://ko-fi.c
 
 Downloads:
 
-- Up to 64 connections per file, automatic by default, and editable per download at any time (even while running). If the server takes fewer, the download goes on with the ones it accepts.
+- Up to 64 connections per file, 32 by default (with an Automatic option), and editable per download at any time (even while running). If the server takes fewer, the download goes on with the ones it accepts.
 - Pause, resume (also after a restart or unexpected reboot, with synced state backups), retry, and a new link for a download whose link expired. If the server no longer supports resume or the file has changed, the partial file is kept. Check the drive and retry with a link to the original file. Cancelling deletes what was downloaded.
 - A queue: more links can be added while one downloads.
 - Saves to the console or straight to an external drive, with favourite folders and a speed limit.

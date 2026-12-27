@@ -349,7 +349,7 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
         }
         json_str(body, "name", name, sizeof(name));
         int id = !read_opts(body, &opts, err, sizeof(err)) ? 0 :
-                 dl_add(url, dir, name, (int)json_num(body, "connections", 0), json_bool(body, "insecure", 1), opts, err, sizeof(err));
+                 dl_add(url, dir, name, (int)json_num(body, "connections", 32), json_bool(body, "insecure", 1), opts, err, sizeof(err));
         if (!id) {
             jb_t b;
             jb_init(&b);
@@ -505,7 +505,7 @@ static void api_torbox(int fd, const char *method, const char *rest, const char 
     if (!rest[0] && !strcmp(method, "POST")) {
         int ok = (json_str(body, "link", magnet, sizeof(magnet)) || json_str(body, "magnet", magnet, sizeof(magnet))) &&
                  json_str(body, "dir", dir, sizeof(dir));
-        respond_result(fd, ok && tb_add(magnet, dir, (int)json_num(body, "connections", 0), err, sizeof(err)), err[0] ? err : "link and dir are required");
+        respond_result(fd, ok && tb_add(magnet, dir, (int)json_num(body, "connections", 32), err, sizeof(err)), err[0] ? err : "link and dir are required");
         memset(magnet, 0, sizeof(magnet));
     } else if (!strcmp(rest, "/key") && !strcmp(method, "POST")) {
         int ok = json_str(body, "key", key, sizeof(key));
