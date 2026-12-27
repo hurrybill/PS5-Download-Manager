@@ -379,6 +379,9 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
         respond_result(fd, dl_resume(id), NULL);
     } else if (!strcmp(action, "/retry")) {
         respond_result(fd, dl_retry(id, json_get(body, "insecure") ? json_bool(body, "insecure", 0) : -1), NULL);
+    } else if (!strcmp(action, "/conns")) {
+        int c = (int)json_num(body, "connections", -1);
+        respond_result(fd, c >= 0 && dl_set_conns(id, c), "invalid connections");
     } else if (!strcmp(action, "/url")) {
         int ok = json_str(body, "url", url, sizeof(url)) && read_opts(body, &opts, err, sizeof(err)) &&
                  dl_set_url(id, url, opts, 1, err, sizeof(err));

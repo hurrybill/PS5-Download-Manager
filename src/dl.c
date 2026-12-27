@@ -103,7 +103,8 @@ typedef struct {
     int enabled, target, cap;
     int best_conns, probing, prev_conns;
     int drop_strikes, flat_probes, settling;
-    double best_speed;
+    int drop_from;              /* >0 right after a "drop": verify lowering helped, else revert */
+    double best_speed, drop_speed;
     long long changed_at, cooldown_until;
     long long win_t, win_done, win_recv;
     long long win_writes, win_write_ms, win_wait_ms, win_idle_ms;
@@ -120,7 +121,7 @@ struct dl {
     char name[256];
     http_opts_t opts;           /* never logged nor shown; forgotten when the file is complete */
     int conns, auto_conns, insecure;
-    int auto_cap, target_conns;
+    int auto_cap, target_conns, conns_changed;
     int state;
     char error[192];
     int cert_error;
@@ -262,13 +263,22 @@ static void gb(long long bytes, char *out, size_t n)
 
 static int write_file(const char *path, const char *data, size_t len)
 {
-    char tmp[FS_PATH_MAX + 8];
+    char tmp[FS_PATH_MAX + 320];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) return 0;
     int ok = write(fd, data, len) == (ssize_t)len;
+    /* Without fsync a PS5 that reboots can keep the new name and none of the data. A drive that
+     * cannot sync still gets the file: the .bak covers it. */
+    if (ok && fsync(fd) != 0) log_line("dl: %s not synced (%s)", path, strerror(errno));
     if (close(fd) != 0) ok = 0;
-    if (ok && rename(tmp, path) != 0) ok = 0;
+    if (ok) {
+        char bak[FS_PATH_MAX + 320];
+        struct stat st;
+        snprintf(bak, sizeof(bak), "%s.bak", path);
+        if (stat(path, &st) == 0 && st.st_size > 0) rename(path, bak);
+        if (rename(tmp, path) != 0) ok = 0;
+    }
     if (!ok) unlink(tmp);
     return ok;
 }
@@ -299,6 +309,34 @@ static void record(const dl_t *d, int done)
 }
 
 /* ---------------------------------------------------------------- saved state */
+
+/* A state file written in full ends where its object ends; empty or cut short does not */
+static int whole(const char *s)
+{
+    size_t n = s ? strlen(s) : 0;
+    while (n && (s[n - 1] == '\n' || s[n - 1] == '\r')) n--;
+    return n > 1 && s[0] == '{' && s[n - 1] == '}';
+}
+
+/* A state file, or the copy before it when a reboot left it broken. A file that is simply not there was
+ * removed on purpose, unless its .tmp shows the swap was cut in half. */
+static char *read_state(const char *path)
+{
+    char other[FS_PATH_MAX + 320];
+    char *s = read_file(path);
+    if (whole(s)) return s;
+    snprintf(other, sizeof(other), "%s.tmp", path);
+    if (!s && !exists(other)) return NULL;
+    snprintf(other, sizeof(other), "%s.bak", path);
+    char *old = read_file(other);
+    if (!whole(old)) {
+        free(old);
+        return s;
+    }
+    log_line("dl: %s was unreadable, using the copy before it", path);
+    free(s);
+    return old;
+}
 
 static const struct { const char *key; size_t at, size; } k_opt[] = {
     { "cookie", offsetof(http_opts_t, cookie), sizeof(((http_opts_t *)0)->cookie) },
@@ -373,7 +411,7 @@ static void load_part(dl_t *d)
 {
     char path[FS_PATH_MAX + 300];
     part_path(d, path, sizeof(path), ".part.json");
-    char *s = read_file(path);
+    char *s = read_state(path);
     if (!s) return;
     d->size = json_num(s, "size", -1);
     d->ranges = json_bool(s, "ranges", 0);
@@ -420,7 +458,7 @@ static void load_queue(void)
     memset(g_dl, 0, sizeof(g_dl));
     for (int i = 0; i < MAX_DL; i++) g_dl[i].fd = -1;
     snprintf(path, sizeof(path), "%s/queue.json", g_state_dir);
-    char *s = read_file(path);
+    char *s = read_state(path);
     if (!s) return;
     g_next_id = (int)json_num(s, "next_id", 1);
     const char *p = json_get(s, "downloads"), *item;
@@ -967,7 +1005,7 @@ static block_t *reserve_block(dl_t *d, worker_t *w)
     while (!d->stop && !w->retire) {
         block_t *hb = try_hedge_locked(d, w);
         if (hb) return hb;
-        int max_blocks = d->auto_conns ? window_target(d, d->target_conns) : q->count;
+        int max_blocks = d->target_conns > 0 ? window_target(d, d->target_conns) : q->count;
         if (max_blocks > q->count) max_blocks = q->count;
         if (max_blocks < 2 && q->count >= 2) max_blocks = 2;
         int used = 0, free_i = -1;
@@ -1442,6 +1480,17 @@ static void pick_name(dl_t *d, const char *wanted)
     }
 }
 
+/* .part.json with the copies the save leaves beside it */
+static void delete_state(const char *json)
+{
+    static const char *const k_end[] = { "", ".bak", ".tmp" };
+    char path[FS_PATH_MAX + 320];
+    for (int i = 0; i < 3; i++) {
+        snprintf(path, sizeof(path), "%s%s", json, k_end[i]);
+        unlink(path);
+    }
+}
+
 static void delete_files(const char *dir, const char *name)
 {
     char path[FS_PATH_MAX + 300];
@@ -1449,7 +1498,7 @@ static void delete_files(const char *dir, const char *name)
     snprintf(path, sizeof(path), "%s/%s.part", dir, name);
     unlink(path);
     snprintf(path, sizeof(path), "%s/%s.part.json", dir, name);
-    unlink(path);
+    delete_state(path);
 }
 
 /* The end of a run that was paused, cancelled or stopped for shutdown */
@@ -1647,6 +1696,8 @@ static int auto_tick(auto_t *a, dl_t *d, int alive, long long now, const char **
         pthread_mutex_unlock(&g_lock);
         a->target = next;
         a->probing = 0;
+        a->drop_from = 0;
+        a->drop_speed = 0;
         a->best_speed = 0;
         a->drop_strikes = 0;
         a->cooldown_until = now + a->cooldown_ms;
@@ -1725,6 +1776,8 @@ static int auto_tick(auto_t *a, dl_t *d, int alive, long long now, const char **
             why = "errors";
         }
         a->probing = 0;
+        a->drop_from = 0;
+        a->drop_speed = 0;
         a->best_speed = 0;
         a->drop_strikes = 0;
         a->cooldown_until = now + a->cooldown_ms;
@@ -1754,7 +1807,23 @@ static int auto_tick(auto_t *a, dl_t *d, int alive, long long now, const char **
             why = useful < a->best_speed * ((double)AUTO_PROBE_DROP / 100.0) ? "probe_slower" : "probe_flat";
         }
     } else {
-        if (a->best_speed <= 0) {
+        if (a->drop_from > 0) {
+            int back = a->drop_from;
+            double was = a->drop_speed;
+            a->drop_from = 0;
+            a->drop_speed = 0;
+            if (useful < was * ((double)AUTO_PROBE_DROP / 100.0) && back <= a->cap && auto_can_probe(d, back)) {
+                next = back;
+                a->best_conns = back;
+                a->best_speed = was;
+                a->drop_strikes = 0;
+                a->cooldown_until = now + a->cooldown_ms;
+                why = "drop_revert";
+            }
+        }
+        if (why) {
+            /* drop_revert already chose next */
+        } else if (a->best_speed <= 0) {
             a->best_conns = prev;
             a->best_speed = useful;
             a->drop_strikes = 0;
@@ -1769,6 +1838,8 @@ static int auto_tick(auto_t *a, dl_t *d, int alive, long long now, const char **
             a->drop_strikes++;
             if (a->drop_strikes >= AUTO_DROP_STRIKES && prev > 1 && alive >= prev) {
                 next = auto_step_down(prev);
+                a->drop_from = prev;
+                a->drop_speed = useful;
                 a->best_speed = 0;
                 a->drop_strikes = 0;
                 a->cooldown_until = now + a->cooldown_ms;
@@ -2011,6 +2082,23 @@ static void run(dl_t *d)
                 minute_idle_ms = idle_total;
             }
             pthread_mutex_unlock(&g_lock);
+            pthread_mutex_lock(&g_lock);
+            int reconf = d->conns_changed;
+            int want_auto = d->auto_conns;
+            int want_conns = d->conns;
+            if (reconf) d->conns_changed = 0;
+            pthread_mutex_unlock(&g_lock);
+            if (reconf && d->ranges && alive > 0 && !d->stop) {
+                if (want_auto) {
+                    auto_init(&ac, d, now);
+                    scale_workers(d, ac.target);
+                    nworkers = ac.target;
+                } else {
+                    ac.enabled = 0;
+                    scale_workers(d, want_conns);
+                    nworkers = want_conns;
+                }
+            }
             if (ac.enabled && alive > 0 && !d->stop) {
                 const char *why = NULL;
                 int next = auto_tick(&ac, d, alive, now, &why);
@@ -2108,7 +2196,7 @@ static void run(dl_t *d)
             fail(d, msg, 0);
             return;
         }
-        unlink(json);
+        delete_state(json);
         pthread_mutex_lock(&g_lock);
         d->state = ST_DONE;
         record(d, 1);
@@ -2405,6 +2493,31 @@ int dl_is_active(void)
     for (int i = 0; i < MAX_DL && !active; i++) active = g_dl[i].used && (g_dl[i].state == ST_RUNNING || g_dl[i].state == ST_QUEUED);
     pthread_mutex_unlock(&g_lock);
     return active;
+}
+
+int dl_set_conns(int id, int conns)
+{
+    if (conns < 0) return 0;
+    if (conns > DL_MAX_CONNS) conns = DL_MAX_CONNS;
+    pthread_mutex_lock(&g_lock);
+    dl_t *d = find(id);
+    if (!d || d->state == ST_DONE) {
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    if (conns == DL_CONNS_AUTO) {
+        d->auto_conns = 1;
+        if (d->state != ST_RUNNING || d->conns <= 0) d->conns = AUTO_START_CONNS;
+    } else {
+        d->auto_conns = 0;
+        d->conns = conns;
+    }
+    d->conns_changed = 1;
+    g_dirty = 1;
+    int eff = d->conns, is_auto = d->auto_conns;
+    pthread_mutex_unlock(&g_lock);
+    log_line("dl %d: connections set to %d%s", id, eff, is_auto ? " (auto)" : "");
+    return 1;
 }
 
 int dl_remove(int id)

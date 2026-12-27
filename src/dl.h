@@ -30,6 +30,10 @@ int dl_resume(int id);
 /* Queues a failed (or paused) download again; insecure 0/1 changes its certificate check, -1 keeps it. */
 int dl_retry(int id, int insecure);
 
+/* Changes a download's connection count (DL_CONNS_AUTO for auto, or 1..DL_MAX_CONNS). Takes effect
+ * immediately if running, or on the next start. Returns 1 on success. */
+int dl_set_conns(int id, int conns);
+
 /* A new link for a paused or failed download, which is then queued. Without opts it keeps the ones it has only
  * if the link is on the same host. open is whether to open it if it is a page. Returns 1, or 0 with err set. */
 int dl_set_url(int id, const char *url, const http_opts_t *opts, int open, char *err, size_t errn);

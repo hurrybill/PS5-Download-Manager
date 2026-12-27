@@ -1107,6 +1107,70 @@ static void test_dl_in_order_head_hedge_rescues_slow_chunk(void)
     remove_file("game.bin");
 }
 
+static void test_dl_state_bak_recovery_survives_empty_queue_and_part(void)
+{
+    /* arrange */
+    server(1, 0, 0, 4000);
+    int id = add("/files/game.bin", 4);
+    wait_for(id, FILE_SIZE / 4);
+    dl_pause(id);
+    wait_state(id, "paused");
+    dl_resume(id);
+    wait_for(id, FILE_SIZE / 2);
+    dl_pause(id);
+    wait_state(id, "paused");
+    dl_stop();
+    char qp[400], pp[400], pbak[420];
+    snprintf(qp, sizeof(qp), "%s/queue.json", g_state);
+    snprintf(pp, sizeof(pp), "%s/game.bin.part.json", g_dl_dir);
+    snprintf(pbak, sizeof(pbak), "%s.bak", pp);
+    /* act: simulate sudden power loss leaving empty queue.json and truncated .part.json */
+    FILE *fq = fopen(qp, "wb");
+    if (fq) fclose(fq);
+    FILE *fp = fopen(pp, "wb");
+    if (fp) { fputs("{\"size\":", fp); fclose(fp); }
+    dl_init(g_state);
+    view_t after = view(id);
+    dl_resume(id);
+    view_t done = wait_for(id, 0);
+    struct stat st;
+    int bak_gone = stat(pbak, &st) != 0;
+    /* assert */
+    check(after.found && after.done > 0, "bak recovery: queue and progress restored");
+    check(!strcmp(done.state, "done") && file_matches("game.bin", 0), "bak recovery: resumed to done");
+    check(bak_gone, "bak recovery: .part.json.bak removed on completion");
+    dl_remove(id);
+    remove_file("game.bin");
+}
+
+static void test_dl_set_conns_live_and_paused(void)
+{
+    /* arrange */
+    server(1, 0, 0, 4000);
+    int id = add("/files/game.bin", 2);
+    wait_for(id, FILE_SIZE / 4);
+    /* act: change live from 2 to 8, then to auto, then finish */
+    int ok_live = dl_set_conns(id, 8);
+    view_t v1 = view(id);
+    int ok_auto = dl_set_conns(id, DL_CONNS_AUTO);
+    view_t v2 = view(id);
+    dl_pause(id);
+    wait_state(id, "paused");
+    int ok_paused = dl_set_conns(id, 4);
+    view_t v3 = view(id);
+    dl_resume(id);
+    view_t done = wait_for(id, 0);
+    int ok_done = dl_set_conns(id, 8);
+    /* assert */
+    check(ok_live && v1.conns == 8 && !v1.auto_conns, "set_conns: live fixed to 8");
+    check(ok_auto && v2.auto_conns, "set_conns: live switched to auto");
+    check(ok_paused && v3.conns == 4 && !v3.auto_conns, "set_conns: paused switched to 4");
+    check(!strcmp(done.state, "done") && file_matches("game.bin", 0), "set_conns: download finished intact");
+    check(!ok_done, "set_conns: refused on finished download");
+    dl_remove(id);
+    remove_file("game.bin");
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/ps5dm_dl_XXXXXX";
@@ -1145,6 +1209,8 @@ int main(void)
     test_dl_auto_torbox_url_capped_at_four();
     test_dl_in_order_keep_alive_reuses_sockets();
     test_dl_in_order_head_hedge_rescues_slow_chunk();
+    test_dl_state_bak_recovery_survives_empty_queue_and_part();
+    test_dl_set_conns_live_and_paused();
     test_dl_redirect_followed_file_matches();
     test_http_get_redirect_loop_stops_at_first_return();
     test_dl_pause_restart_resume_keeps_what_was_done();

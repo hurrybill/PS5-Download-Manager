@@ -402,6 +402,12 @@ class H(BaseHTTPRequestHandler):
                 act = parts[4]
                 if act == "pause":
                     d["state"], d["speed"], d["active"] = "paused", 0, 0
+                elif act == "conns":
+                    c = int(b.get("connections", 0))
+                    d["auto_conns"] = (c == 0)
+                    d["conns"] = 8 if c == 0 else max(1, min(64, c))
+                    if d["state"] == "running":
+                        d["active"] = min(d["conns"], 8)
                 elif act in ("resume", "retry", "url"):
                     d["state"], d["error"], d["cert_error"], d["active"] = "queued", "", False, 4
                 return self.send(200, {"ok": True})
