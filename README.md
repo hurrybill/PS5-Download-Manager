@@ -9,7 +9,7 @@ If PS5 Download Manager helps you, you can support it on [Ko-fi](https://ko-fi.c
 ## How to use it
 
 1. Send `PS5-Download-Manager.elf` to the PS5 with your payload loader and start it. A notification shows the address of the page.
-2. Open the page from the tile in the Media tab (if PS5 Download Manager is not running, the tile says how to start it and opens the page by itself once it is), or go to `http://<PS5_IP>:8130` on a phone or PC on the same network. On the TV, the page shows a QR code and the address to open it on your phone, where you can paste the link instead of typing it with the controller. Both screens show the progress.
+2. Open the page from the tile in the Media tab (if PS5 Download Manager is not running, the tile says how to start it and opens the page by itself once it is), or go to `http://<PS5_IP>:8130` on a phone or PC on the same network. On the TV, the page shows a QR code and the address to open it on your phone (or a brief offline notice when the PS5 is not connected to a network), and automatically follows new downloads, extractions and PKG installs started from another device. Both screens show the progress.
 3. On the phone or PC, paste a link, pick a folder, press Download.
 4. In the Files tab, or in the download history, extract the file if it is an archive, and move it where it belongs.
 5. If it is a PKG, press Install.
@@ -20,11 +20,11 @@ If PS5 Download Manager helps you, you can support it on [Ko-fi](https://ko-fi.c
 
 Downloads:
 
-- Up to 64 connections per file, 32 by default. If the server takes fewer, the download goes on with the ones it accepts.
-- Pause, resume (also after a restart of the payload), retry, and a new link for a download whose link expired. If the server no longer supports resume or the file has changed, the partial file is kept. Check the drive and retry with a link to the original file. Cancelling deletes what was downloaded.
+- Up to 64 connections per file, automatic by default, and editable per download at any time (even while running). If the server takes fewer, the download goes on with the ones it accepts.
+- Pause, resume (also after a restart or unexpected reboot, with synced state backups), retry, and a new link for a download whose link expired. If the server no longer supports resume or the file has changed, the partial file is kept. Check the drive and retry with a link to the original file. Cancelling deletes what was downloaded.
 - A queue: more links can be added while one downloads.
 - Saves to the console or straight to an external drive, with favourite folders and a speed limit.
-- A history of finished and cancelled downloads, where each file can be extracted, moved or deleted.
+- A unified Downloads list with quick filters (All, Active, Done, Extractions): running downloads and extractions sit at the top, freshly completed PKGs and archives stay right below with direct Install and Extract buttons, and older history is kept underneath.
 - A Saved tab for links to download later, each with a description. Save one there or with "Save for later" beside Download; the list stays on the console.
 - Asks the console to stay awake while it works.
 
@@ -41,7 +41,7 @@ Archives:
 
 - Extracts zip, rar, 7z, tar, tar.gz and tar.xz on the console, also with a password or split in parts.
 - Extracts into a new subfolder or straight into the folder you pick. It checks first that everything fits and never replaces a file.
-- An Extractions section on the Downloads tab: the extraction running now, with its speed, and the history of extractions, with the PKGs that came out of each archive.
+- Active extractions and finished results (with the PKGs found inside each archive) appear right inside the Downloads list alongside your downloads.
 - Solid archives in the old RAR4 format are not supported.
 
 PKGs:
