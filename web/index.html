@@ -131,6 +131,16 @@ main { max-width: 1360px; margin: 0 auto; padding: 22px 24px 56px; }
   margin-bottom: 18px;
   box-shadow: 0 14px 40px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
 }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.card-head h2 { margin: 0; }
+.seg-filter { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .04); }
+.seg-filter button { border: 0; background: transparent; color: var(--ink-dim); font: inherit; font-size: .8em; font-weight: 600; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.seg-filter button:hover { color: var(--ink); }
+.seg-filter button.sel { color: #fff; background: var(--accent); }
+.conn-sel { width: auto; min-width: 0; padding: 6px 10px; border-radius: 10px; font-size: .82em; font-weight: 600; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); color: var(--ink); cursor: pointer; }
+.conn-sel option { background: #11182b; color: #f1f5ff; }
+.dl.tv-focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 h2 {
   font-size: 1.05em; font-weight: 600; letter-spacing: -.01em;
   margin: 0 0 16px; color: #fff;
@@ -943,20 +953,22 @@ main #page-fs { max-width: none; min-height: 70vh; padding-bottom: 24px; }
         </details>
       </div>
       <div class="dl-main">
-        <div class="card">
+        <div class="card" id="dl-card">
           <h2 data-t="downloads"></h2>
           <p class="rest-hint" id="rest-hint" data-t="rest_hint" hidden></p>
+          <div id="ex-now"></div>
           <div id="tb-list"></div>
           <div id="dl-list"></div>
         </div>
-        <div class="card" id="ex-card">
-          <h2 data-t="extractions"></h2>
-          <div id="ex-now"></div>
-          <h3 class="sub" data-t="ex_history"></h3>
-          <div id="ex-history"></div>
-        </div>
-        <div class="card">
-          <h2 data-t="history"></h2>
+        <div class="card" id="history-card">
+          <div class="card-head">
+            <h2 data-t="history"></h2>
+            <div class="seg-filter" id="hist-filter" role="tablist">
+              <button type="button" class="sel" data-f="all" data-t="hist_all"></button>
+              <button type="button" data-f="dl" data-t="tab_downloads"></button>
+              <button type="button" data-f="ex" data-t="extractions"></button>
+            </div>
+          </div>
           <div id="history"></div>
         </div>
       </div>
@@ -1075,7 +1087,7 @@ const I18N = {
     st_queued: "queued", st_running: "downloading", st_paused: "paused", st_done: "done", st_failed: "failed", st_page: "page open on the TV",
     of: "{done} of {size}", unknown_size: "{done} (size unknown)",
     speed: "Speed", average: "Average", left: "Time left", conns: "Connections",
-    conns_auto: "Automatic (recommended)", conns_auto_val: "Auto · {active} open of {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatic (recommended)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} open of {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} open of {asked}", conns_accepted: "server took {n}", conns_refused: "{n} refused", no_ranges: "1 (the server cannot split)",
     saved_in: "Folder",
     pause: "Pause", resume: "Resume", cancel: "Cancel", retry: "Try again",
@@ -1102,7 +1114,7 @@ const I18N = {
     yes_exit: "Stop", stopped: "The payload stopped. Send the ELF again to use it.", offline: "No answer from the PS5.",
     phone_title: "Paste the link on your phone", phone_1: "Point the phone's camera at the code.", phone_2: "Paste the link on the page that opens.",
     phone_3: "Press Download. The PS5 does the rest.", phone_or: "or go to", phone_on: "✓ Phone connected. Paste the link there.", by_hand: "Type with the controller",
-    history: "Download history", no_history: "Finished and cancelled downloads show up here.",
+    history: "History", hist_all: "All", no_history: "Finished downloads and extractions show up here.",
     h_done: "on the PS5", h_missing: "not found", h_deleted: "deleted", h_cancelled: "cancelled",
     move: "Move", delete_file: "Delete file", forget: "Remove from history",
     extract: "Extract", extract_t: "Extract \"{name}\"", extract_to: "Choose the folder to extract into.", extract_dest: "Will extract into:",
@@ -1172,7 +1184,7 @@ const I18N = {
     st_queued: "na fila", st_running: "baixando", st_paused: "pausado", st_done: "concluído", st_failed: "falhou", st_page: "página aberta na TV",
     of: "{done} de {size}", unknown_size: "{done} (tamanho desconhecido)",
     speed: "Velocidade", average: "Média", left: "Falta", conns: "Conexões",
-    conns_auto: "Automático (recomendado)", conns_auto_val: "Auto · {active} abertas de {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automático (recomendado)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abertas de {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} abertas de {asked}", conns_accepted: "servidor aceitou {n}", conns_refused: "{n} recusadas", no_ranges: "1 (o servidor não divide)",
     saved_in: "Pasta",
     pause: "Pausar", resume: "Continuar", cancel: "Cancelar", retry: "Tentar de novo",
@@ -1199,7 +1211,7 @@ const I18N = {
     yes_exit: "Parar", stopped: "O payload parou. Mande o ELF de novo para usar.", offline: "O PS5 não responde.",
     phone_title: "Cole o link pelo celular", phone_1: "Aponte a câmera do celular para o código.", phone_2: "Cole o link na página que abrir.",
     phone_3: "Aperte Baixar. O PS5 faz o resto.", phone_or: "ou acesse", phone_on: "✓ Celular conectado. Cole o link por lá.", by_hand: "Digitar com o controle",
-    history: "Histórico de downloads", no_history: "Downloads concluídos e cancelados aparecem aqui.",
+    history: "Histórico", hist_all: "Todos", no_history: "Downloads concluídos e extrações aparecem aqui.",
     h_done: "no PS5", h_missing: "não encontrado", h_deleted: "excluído", h_cancelled: "cancelado",
     move: "Mover", delete_file: "Excluir arquivo", forget: "Tirar do histórico",
     extract: "Extrair", extract_t: "Extrair \"{name}\"", extract_to: "Escolha a pasta para onde extrair.", extract_dest: "Vai extrair em:",
@@ -1269,7 +1281,7 @@ const I18N = {
     st_queued: "en cola", st_running: "descargando", st_paused: "en pausa", st_done: "terminado", st_failed: "falló", st_page: "página abierta en la TV",
     of: "{done} de {size}", unknown_size: "{done} (tamaño desconocido)",
     speed: "Velocidad", average: "Media", left: "Tiempo restante", conns: "Conexiones",
-    conns_auto: "Automático (recomendado)", conns_auto_val: "Auto · {active} abiertas de {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automático (recomendado)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} abiertas de {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} abiertas de {asked}", conns_accepted: "el servidor aceptó {n}", conns_refused: "{n} rechazadas", no_ranges: "1 (el servidor no puede dividir)",
     saved_in: "Carpeta",
     pause: "Pausar", resume: "Reanudar", cancel: "Cancelar", retry: "Reintentar",
@@ -1296,7 +1308,7 @@ const I18N = {
     yes_exit: "Detener", stopped: "El payload se detuvo. Envía el ELF de nuevo para usarlo.", offline: "La PS5 no responde.",
     phone_title: "Pega el enlace en el móvil", phone_1: "Apunta la cámara del móvil al código.", phone_2: "Pega el enlace en la página que se abre.",
     phone_3: "Pulsa Descargar. La PS5 hace el resto.", phone_or: "o entra en", phone_on: "✓ Móvil conectado. Pega el enlace allí.", by_hand: "Escribir con el mando",
-    history: "Historial de descargas", no_history: "Las descargas terminadas y canceladas aparecen aquí.",
+    history: "Historial", hist_all: "Todo", no_history: "Las descargas terminadas y extracciones aparecen aquí.",
     h_done: "en la PS5", h_missing: "no encontrado", h_deleted: "borrado", h_cancelled: "cancelado",
     move: "Mover", delete_file: "Borrar archivo", forget: "Quitar del historial",
     extract: "Extraer", extract_t: "Extraer \"{name}\"", extract_to: "Elige la carpeta donde extraer.", extract_dest: "Se extraerá en:",
@@ -1366,7 +1378,7 @@ const I18N = {
     st_queued: "en attente", st_running: "en cours", st_paused: "en pause", st_done: "terminé", st_failed: "échec", st_page: "page ouverte sur la TV",
     of: "{done} sur {size}", unknown_size: "{done} (taille inconnue)",
     speed: "Vitesse", average: "Moyenne", left: "Temps restant", conns: "Connexions",
-    conns_auto: "Automatique (recommandé)", conns_auto_val: "Auto · {active} ouvertes sur {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatique (recommandé)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} ouvertes sur {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} ouvertes sur {asked}", conns_accepted: "le serveur en a pris {n}", conns_refused: "{n} refusées", no_ranges: "1 (le serveur ne peut pas découper)",
     saved_in: "Dossier",
     pause: "Pause", resume: "Reprendre", cancel: "Annuler", retry: "Réessayer",
@@ -1393,7 +1405,7 @@ const I18N = {
     yes_exit: "Arrêter", stopped: "Le payload s'est arrêté. Renvoyez l'ELF pour l'utiliser.", offline: "La PS5 ne répond pas.",
     phone_title: "Collez le lien sur votre téléphone", phone_1: "Visez le code avec l'appareil photo du téléphone.", phone_2: "Collez le lien sur la page qui s'ouvre.",
     phone_3: "Appuyez sur Télécharger. La PS5 fait le reste.", phone_or: "ou allez sur", phone_on: "✓ Téléphone connecté. Collez le lien là-bas.", by_hand: "Saisir avec la manette",
-    history: "Historique des téléchargements", no_history: "Les téléchargements terminés et annulés apparaissent ici.",
+    history: "Historique", hist_all: "Tout", no_history: "Les téléchargements terminés et extractions apparaissent ici.",
     h_done: "sur la PS5", h_missing: "introuvable", h_deleted: "supprimé", h_cancelled: "annulé",
     move: "Déplacer", delete_file: "Supprimer le fichier", forget: "Retirer de l'historique",
     extract: "Extraire", extract_t: "Extraire \"{name}\"", extract_to: "Choisissez le dossier où extraire.", extract_dest: "Sera extrait dans :",
@@ -1463,7 +1475,7 @@ const I18N = {
     st_queued: "wartet", st_running: "lädt", st_paused: "pausiert", st_done: "fertig", st_failed: "fehlgeschlagen", st_page: "Seite auf dem TV geöffnet",
     of: "{done} von {size}", unknown_size: "{done} (Größe unbekannt)",
     speed: "Geschwindigkeit", average: "Durchschnitt", left: "Restzeit", conns: "Verbindungen",
-    conns_auto: "Automatisch (empfohlen)", conns_auto_val: "Auto · {active} offen von {asked}", conns_auto_idle: "Auto ({n})",
+    conns_auto: "Automatisch (empfohlen)", conns_auto_short: "Auto", conns_auto_val: "Auto · {active} offen von {asked}", conns_auto_idle: "Auto ({n})",
     conns_val: "{active} offen von {asked}", conns_accepted: "Server hat {n} angenommen", conns_refused: "{n} abgelehnt", no_ranges: "1 (Server kann nicht aufteilen)",
     saved_in: "Ordner",
     pause: "Pause", resume: "Fortsetzen", cancel: "Abbrechen", retry: "Erneut versuchen",
@@ -1490,7 +1502,7 @@ const I18N = {
     yes_exit: "Beenden", stopped: "Der Payload wurde beendet. Sende die ELF erneut, um ihn zu nutzen.", offline: "Die PS5 antwortet nicht.",
     phone_title: "Link am Handy einfügen", phone_1: "Richte die Handykamera auf den Code.", phone_2: "Füge den Link auf der Seite ein, die sich öffnet.",
     phone_3: "Tippe auf Herunterladen. Die PS5 erledigt den Rest.", phone_or: "oder öffne", phone_on: "✓ Handy verbunden. Füge den Link dort ein.", by_hand: "Mit dem Controller tippen",
-    history: "Download-Verlauf", no_history: "Fertige und abgebrochene Downloads erscheinen hier.",
+    history: "Verlauf", hist_all: "Alle", no_history: "Fertige Downloads und Entpackungen erscheinen hier.",
     h_done: "auf der PS5", h_missing: "nicht gefunden", h_deleted: "gelöscht", h_cancelled: "abgebrochen",
     move: "Verschieben", delete_file: "Datei löschen", forget: "Aus dem Verlauf entfernen",
     extract: "Entpacken", extract_t: "\"{name}\" entpacken", extract_to: "Wähle den Ordner zum Entpacken.", extract_dest: "Wird entpackt nach:",
@@ -1560,7 +1572,7 @@ const I18N = {
     st_queued: "в очереди", st_running: "загружается", st_paused: "на паузе", st_done: "готово", st_failed: "ошибка", st_page: "страница открыта на ТВ",
     of: "{done} из {size}", unknown_size: "{done} (размер неизвестен)",
     speed: "Скорость", average: "Средняя", left: "Осталось", conns: "Соединения",
-    conns_auto: "Автоматически (рекомендуется)", conns_auto_val: "Авто · {active} открыто из {asked}", conns_auto_idle: "Авто ({n})",
+    conns_auto: "Автоматически (рекомендуется)", conns_auto_short: "Авто", conns_auto_val: "Авто · {active} открыто из {asked}", conns_auto_idle: "Авто ({n})",
     conns_val: "{active} открыто из {asked}", conns_accepted: "сервер принял {n}", conns_refused: "{n} отклонено", no_ranges: "1 (сервер не умеет делить)",
     saved_in: "Папка",
     pause: "Пауза", resume: "Продолжить", cancel: "Отменить", retry: "Повторить",
@@ -1587,7 +1599,7 @@ const I18N = {
     yes_exit: "Остановить", stopped: "Payload остановлен. Отправьте ELF снова, чтобы им пользоваться.", offline: "PS5 не отвечает.",
     phone_title: "Вставьте ссылку на телефоне", phone_1: "Наведите камеру телефона на код.", phone_2: "Вставьте ссылку на открывшейся странице.",
     phone_3: "Нажмите Скачать. Остальное сделает PS5.", phone_or: "или откройте", phone_on: "✓ Телефон подключён. Вставьте ссылку там.", by_hand: "Ввести с геймпада",
-    history: "История загрузок", no_history: "Здесь появятся завершённые и отменённые загрузки.",
+    history: "История", hist_all: "Все", no_history: "Здесь появятся завершённые загрузки и распаковки.",
     h_done: "на PS5", h_missing: "не найден", h_deleted: "удалён", h_cancelled: "отменён",
     move: "Переместить", delete_file: "Удалить файл", forget: "Убрать из истории",
     extract: "Распаковать", extract_t: "Распаковать \"{name}\"", extract_to: "Выберите папку для распаковки.", extract_dest: "Будет распаковано в:",
@@ -1657,7 +1669,7 @@ const I18N = {
     st_queued: "待機中", st_running: "ダウンロード中", st_paused: "一時停止", st_done: "完了", st_failed: "失敗", st_page: "TVでページを表示中",
     of: "{done} / {size}", unknown_size: "{done}（サイズ不明）",
     speed: "速度", average: "平均", left: "残り時間", conns: "接続数",
-    conns_auto: "自動（推奨）", conns_auto_val: "自動 · {asked} 本中 {active} 本が接続中", conns_auto_idle: "自動（{n} 本）",
+    conns_auto: "自動（推奨）", conns_auto_short: "自動", conns_auto_val: "自動 · {asked} 本中 {active} 本が接続中", conns_auto_idle: "自動（{n} 本）",
     conns_val: "{asked} 本中 {active} 本が接続中", conns_accepted: "サーバーが {n} 本を受け入れ", conns_refused: "{n} 本が拒否", no_ranges: "1（サーバーが分割に非対応）",
     saved_in: "フォルダー",
     pause: "一時停止", resume: "再開", cancel: "キャンセル", retry: "再試行",
@@ -1684,7 +1696,7 @@ const I18N = {
     yes_exit: "停止", stopped: "ペイロードは停止しました。使うには ELF をもう一度送信してください。", offline: "PS5 が応答しません。",
     phone_title: "スマホでリンクを貼り付け", phone_1: "スマホのカメラでコードを読み取ってください。", phone_2: "開いたページにリンクを貼り付けてください。",
     phone_3: "ダウンロードを押せば、あとは PS5 が行います。", phone_or: "または次を開く:", phone_on: "✓ スマホが接続されました。そちらにリンクを貼り付けてください。", by_hand: "コントローラーで入力",
-    history: "ダウンロード履歴", no_history: "完了またはキャンセルしたダウンロードがここに表示されます。",
+    history: "履歴", hist_all: "すべて", no_history: "完了したダウンロードや展開がここに表示されます。",
     h_done: "PS5 内", h_missing: "見つかりません", h_deleted: "削除済み", h_cancelled: "キャンセル済み",
     move: "移動", delete_file: "ファイルを削除", forget: "履歴から削除",
     extract: "展開", extract_t: "\"{name}\" を展開", extract_to: "展開先のフォルダーを選んでください。", extract_dest: "展開先:",
@@ -1784,7 +1796,7 @@ function applyLang() {
   document.documentElement.lang = lang === "pt" ? "pt-BR" : lang;
   $("lang").value = lang;
   document.querySelectorAll("[data-t]").forEach(function (e) { e.textContent = t(e.getAttribute("data-t")); });
-  renderDownloads(); renderHistory(); renderExtractions(); renderFaq(); renderFs(); renderPkg(); renderCatch(); renderSaved(); settingsShown = ""; renderSettings();
+  renderDownloads(); renderHistory(); renderFaq(); renderFs(); renderPkg(); renderCatch(); renderSaved(); settingsShown = ""; renderSettings();
   tbKeyShown = tbListShown = ""; renderTorbox();
 }
 
@@ -2356,8 +2368,9 @@ async function poll() {
     $("ver").textContent = "v" + state.version;
     renderPhone();
     renderDownloads(); renderJob(); renderExNow(); renderRestHint(); renderSettings(); renderCatch(); renderTorbox(); renderUseTb(); renderUpdate(); renderSupportAsk();
+    if (TV) tvCheckActivity();
     if (tab === "dl") { loadHistory(); loadExtractions(); }
-    if (tab === "pkg") loadPkg();
+    if (tab === "pkg" || TV) loadPkg();
   } catch (e) { /* offline: the next poll tries again */ }
 }
 
@@ -2536,10 +2549,10 @@ function progressBar(status, pct) {
 
 function renderDownloads() {
   const list = $("dl-list"); if (!list) return;
-  list.innerHTML = "";
   const items = state && state.downloads ? state.downloads.filter(function (d) { return d.state !== "done"; }).reverse() : [];
+  const exRunning = !!(state && state.job && state.job.op === "extract" && state.job.state === "running");
   const live = $("live-strip"), active = items.find(function (d) { return d.state === "running"; });
-  live.hidden = !active;
+  live.hidden = !active && !exRunning;
   live.textContent = "";
   if (active) {
     const title = el("div", "name");
@@ -2551,10 +2564,28 @@ function renderDownloads() {
       title.appendChild(el("strong", "", pct.toFixed(1) + "%"));
       live.appendChild(progressBar("running", pct));
     }
+  } else if (exRunning) {
+    const j = state.job, title = el("div", "name");
+    title.appendChild(el("span", "", "⇣ " + baseName(j.path)));
+    if (exSpeed.rate > 0) title.appendChild(el("b", "", fmtSpeed(exSpeed.rate)));
+    live.appendChild(title);
+    if (j.total > 0) {
+      const pct = Math.min(100, j.done * 100 / j.total);
+      title.appendChild(el("strong", "", pct.toFixed(1) + "%"));
+      live.appendChild(progressBar("running", pct));
+    }
   }
-  if (!items.length) { if (!(state && state.torbox && state.torbox.length)) list.appendChild(el("p", "empty", t("no_downloads"))); return; }
+  /* Don't rebuild the list while the user is picking a connection count from a dropdown inside it */
+  if (list.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+  list.innerHTML = "";
+  if (!items.length) {
+    if (!(state && state.torbox && state.torbox.length) && !exRunning) list.appendChild(el("p", "empty", t("no_downloads")));
+    return;
+  }
+  const CONN_OPTS = [0, 1, 2, 4, 8, 16, 32, 64];
   items.forEach(function (d) {
     const box = el("div", "dl");
+    box.setAttribute("data-dl-id", String(d.id));
     const title = el("div", "name", d.name || d.host);
     const page = d.state === "failed" && pageOpen(d.id);
     title.appendChild(el("span", "badge " + (page ? "running" : d.state), t(page ? "st_page" : "st_" + d.state)));
@@ -2590,6 +2621,24 @@ function renderDownloads() {
       const url = await modal({ title: t("new_link_t", { name: d.name || d.host }), input: "", multiline: true, hint: t("new_link_hint"), yes: t("save") });
       if (url && url.trim()) act(function () { return api("POST", "/api/downloads/" + id + "/url", readLink(url.trim())); });
     }));
+    if (!(d.state === "running" && !d.ranges) && !page) {
+      const sel = el("select", "conn-sel");
+      sel.setAttribute("aria-label", t("connections"));
+      const curVal = d.auto_conns ? 0 : d.conns;
+      const opts = CONN_OPTS.indexOf(curVal) < 0 ? CONN_OPTS.concat([curVal]).sort(function (x, y) { return x - y; }) : CONN_OPTS;
+      opts.forEach(function (n) {
+        const o = el("option", "", t("conns") + ": " + (n === 0 ? t("conns_auto_short") : String(n)));
+        o.value = String(n);
+        sel.appendChild(o);
+      });
+      sel.value = String(curVal);
+      sel.onchange = function () {
+        const v = Number(sel.value);
+        sel.blur();
+        act(function () { return api("POST", "/api/downloads/" + id + "/conns", { connections: v }); });
+      };
+      a.appendChild(sel);
+    }
     {
       a.appendChild(actionBtn(t("cancel"), async function () {
         const ok = await modal({ title: t("confirm_cancel_t"), text: t("confirm_cancel", { name: d.name || d.host, done: fmtBytes(d.done) }),
@@ -2676,47 +2725,82 @@ function renderTorbox() {
   });
 }
 
-/* ---------- history ---------- */
-let historyData = [], historyShown = "";
+/* ---------- unified history (downloads + extractions) ---------- */
+let historyData = [], historyShown = "", histFilter = "all";
+let exData = [], exShown = "";
 async function loadHistory() {
   try { historyData = (await api("GET", "/api/history")).history; } catch (e) { return; }
   const now = JSON.stringify(historyData);
   if (now !== historyShown) { historyShown = now; renderHistory(); }
 }
-function startJob(path, body) { act(async function () { await api("POST", path, body); jobWatch = true; }); }
-function renderHistory() {
-  const list = $("history"); list.innerHTML = "";
-  if (!historyData.length) { list.appendChild(el("p", "empty", t("no_history"))); return; }
-  historyData.forEach(function (h) {
-    const box = el("div", "dl"), title = el("div", "name", h.name), dir = parentOf(h.path), a = el("div", "actions");
-    title.appendChild(el("span", "badge " + h.state, t("h_" + h.state)));
-    box.appendChild(title);
-    box.appendChild(el("p", "hint", (h.size > 0 ? fmtBytes(h.size) + " · " : "") + fmtDate(h.time) + " · " + placeText(dir)));
-    if (h.state === "done") {
-      a.appendChild(actionBtn(t("open_folder"), function () { showTab("fs"); openFolder(dir); }));
-      if (PKG.test(h.name)) a.appendChild(actionBtn(t("install"), function () { installPkgs([h.path]); }, "primary"));
-      if (firstPart(h.name)) a.appendChild(actionBtn(t("extract"), function () { extractFile(h.path); }, "primary"));
-      a.appendChild(actionBtn(t("move"), async function () {
-        const to = await pickFolder(dir, { title: t("move_to"), dest: { label: t("move_dest") }, yes: t("move_here") });
-        if (to && to !== dir) startJob("/api/fs/paste", { op: "move", from: [h.path], to: to });
-      }));
-      a.appendChild(actionBtn(t("delete_file"), async function () {
-        const ok = await modal({ title: t("confirm_delete_t"), text: t("confirm_delete"), items: [h.path], yes: t("yes_delete"), danger: true });
-        if (ok) startJob("/api/fs/delete", { paths: [h.path] });
-      }, "danger"));
-    }
-    a.appendChild(actionBtn(t("forget"), function () { act(function () { return api("DELETE", "/api/history/" + h.id); }); }));
-    box.appendChild(a);
-    list.appendChild(box);
-  });
-}
-
-/* ---------- extraction history ---------- */
-let exData = [], exShown = "";
 async function loadExtractions() {
   try { exData = (await api("GET", "/api/extractions")).extractions; } catch (e) { return; }
   const now = JSON.stringify(exData);
-  if (now !== exShown) { exShown = now; renderExtractions(); }
+  if (now !== exShown) { exShown = now; renderHistory(); }
+}
+Array.prototype.forEach.call($("hist-filter").querySelectorAll("button"), function (b) {
+  b.onclick = function () {
+    histFilter = b.getAttribute("data-f");
+    Array.prototype.forEach.call($("hist-filter").querySelectorAll("button"), function (x) { x.classList.toggle("sel", x === b); });
+    renderHistory();
+  };
+});
+function startJob(path, body) { act(async function () { await api("POST", path, body); jobWatch = true; }); }
+function renderHistory() {
+  const list = $("history"); if (!list) return;
+  list.innerHTML = "";
+  const combined = [];
+  if (histFilter === "all" || histFilter === "dl") historyData.forEach(function (h) { combined.push({ kind: "dl", time: h.time || 0, id: h.id || 0, item: h }); });
+  if (histFilter === "all" || histFilter === "ex") exData.forEach(function (x) { combined.push({ kind: "ex", time: x.time || 0, id: x.id || 0, item: x }); });
+  combined.sort(function (a, b) { return b.time - a.time || b.id - a.id; });
+  if (!combined.length) { list.appendChild(el("p", "empty", t(histFilter === "ex" ? "no_ex" : "no_history"))); return; }
+  combined.forEach(function (entry) {
+    if (entry.kind === "dl") {
+      const h = entry.item;
+      const box = el("div", "dl"), title = el("div", "name", h.name), dir = parentOf(h.path), a = el("div", "actions");
+      title.appendChild(el("span", "badge " + h.state, t("h_" + h.state)));
+      box.appendChild(title);
+      box.appendChild(el("p", "hint", (h.size > 0 ? fmtBytes(h.size) + " · " : "") + fmtDate(h.time) + " · " + placeText(dir)));
+      if (h.state === "done") {
+        a.appendChild(actionBtn(t("open_folder"), function () { showTab("fs"); openFolder(dir); }));
+        if (PKG.test(h.name)) a.appendChild(actionBtn(t("install"), function () { installPkgs([h.path]); }, "primary"));
+        if (firstPart(h.name)) a.appendChild(actionBtn(t("extract"), function () { extractFile(h.path); }, "primary"));
+        a.appendChild(actionBtn(t("move"), async function () {
+          const to = await pickFolder(dir, { title: t("move_to"), dest: { label: t("move_dest") }, yes: t("move_here") });
+          if (to && to !== dir) startJob("/api/fs/paste", { op: "move", from: [h.path], to: to });
+        }));
+        a.appendChild(actionBtn(t("delete_file"), async function () {
+          const ok = await modal({ title: t("confirm_delete_t"), text: t("confirm_delete"), items: [h.path], yes: t("yes_delete"), danger: true });
+          if (ok) startJob("/api/fs/delete", { paths: [h.path] });
+        }, "danger"));
+      }
+      a.appendChild(actionBtn(t("forget"), function () { act(function () { return api("DELETE", "/api/history/" + h.id); }); }));
+      box.appendChild(a);
+      list.appendChild(box);
+    } else {
+      const x = entry.item;
+      const box = el("div", "dl"), title = el("div", "name", x.name), a = el("div", "actions");
+      title.appendChild(el("span", "badge " + x.state, t("ex_" + x.state)));
+      box.appendChild(title);
+      box.appendChild(el("p", "hint", fmtDate(x.time) + " · " + placeText(x.out)));
+      if (x.state === "failed" && x.error) { if (x.code === "exists") box.appendChild(el("p", "msg bad", t("exists", { name: x.error }))); else errBox(box, x.error, "extract"); }
+      if (x.state === "done" && x.pkgs.length) {
+        const ul = el("ul", "pkgs");
+        x.pkgs.forEach(function (p) {
+          const li = el("li"), sp = el("span"), ic = el("span", "pkg-ic");
+          ic.innerHTML = SVG_ICONS.pkg; sp.appendChild(ic); sp.appendChild(document.createTextNode(baseName(p)));
+          li.appendChild(sp);
+          li.appendChild(actionBtn(t("install"), function () { installPkgs([p]); }, "primary"));
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
+      if (x.state === "done") a.appendChild(actionBtn(t("open_folder"), function () { showTab("fs"); openFolder(x.out); }));
+      a.appendChild(actionBtn(t("forget"), function () { act(function () { return api("DELETE", "/api/extractions/" + x.id); }); }));
+      box.appendChild(a);
+      list.appendChild(box);
+    }
+  });
 }
 /* The extraction running now, shown like a download; its speed is worked out here from the job's progress */
 let exSpeed = { path: "", done: 0, at: 0, rate: 0 };
@@ -2766,31 +2850,77 @@ function renderFaq() {
     box.appendChild(d);
   }
 }
-function renderExtractions() {
-  const list = $("ex-history"); list.innerHTML = "";
-  if (!exData.length) { list.appendChild(el("p", "empty", t("no_ex"))); return; }
-  exData.forEach(function (x) {
-    const box = el("div", "dl"), title = el("div", "name", x.name), a = el("div", "actions");
-    title.appendChild(el("span", "badge " + x.state, t("ex_" + x.state)));
-    box.appendChild(title);
-    box.appendChild(el("p", "hint", fmtDate(x.time) + " · " + x.out));
-    if (x.state === "failed" && x.error) { if (x.code === "exists") box.appendChild(el("p", "msg bad", t("exists", { name: x.error }))); else errBox(box, x.error, "extract"); }
-    if (x.state === "done" && x.pkgs.length) {
-      const ul = el("ul", "pkgs");
-      x.pkgs.forEach(function (p) {
-        const li = el("li"), sp = el("span"), ic = el("span", "pkg-ic");
-        ic.innerHTML = SVG_ICONS.pkg; sp.appendChild(ic); sp.appendChild(document.createTextNode(baseName(p)));
-        li.appendChild(sp);
-        li.appendChild(actionBtn(t("install"), function () { installPkgs([p]); }, "primary"));
-        ul.appendChild(li);
-      });
-      box.appendChild(ul);
+/* ---------- TV mode auto-focus ---------- */
+/* Follows new remote activity on the TV without fighting manual tab switches or open modals. */
+const tvSeen = { ready: false, dl: {}, ex: "", pkg: {}, pkgReady: false };
+let tvFocusTimer = 0;
+function tvModalOpen() { return !!modalDone || !$("modal").hidden; }
+function tvFocusNode(node) {
+  if (!node) return;
+  Array.prototype.forEach.call(document.querySelectorAll(".tv-focus"), function (el) { el.classList.remove("tv-focus"); });
+  node.classList.add("tv-focus");
+  if (tvFocusTimer) clearTimeout(tvFocusTimer);
+  tvFocusTimer = setTimeout(function () { node.classList.remove("tv-focus"); }, 4000);
+  try { node.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  catch (e) { try { node.scrollIntoView(true); } catch (e2) { /* older PS5 WebKit */ } }
+  try { node.tabIndex = -1; node.focus({ preventScroll: true }); }
+  catch (e) { /* focus optional */ }
+}
+function tvCheckActivity() {
+  if (!TV || !state) return;
+  const j = state.job;
+  const curEx = j && j.op === "extract" && j.state === "running" ? (j.path || j.current || "extract") + "|" + (j.to || "") : "";
+  const curDl = {};
+  let newDlId = 0;
+  (state.downloads || []).forEach(function (d) {
+    if (d.state === "running" || d.state === "queued") {
+      curDl[d.id] = d.state;
+      if (tvSeen.ready && !newDlId) {
+        const prev = tvSeen.dl[d.id];
+        if (!prev || (prev !== "running" && d.state === "running")) newDlId = d.id;
+      }
     }
-    if (x.state === "done") a.appendChild(actionBtn(t("open_folder"), function () { showTab("fs"); openFolder(x.out); }));
-    a.appendChild(actionBtn(t("forget"), function () { act(function () { return api("DELETE", "/api/extractions/" + x.id); }); }));
-    box.appendChild(a);
-    list.appendChild(box);
   });
+  if (!tvSeen.ready) {
+    tvSeen.dl = curDl;
+    tvSeen.ex = curEx;
+    tvSeen.ready = true;
+    return;
+  }
+  const newEx = curEx && curEx !== tvSeen.ex;
+  tvSeen.dl = curDl;
+  tvSeen.ex = curEx;
+  if (tvModalOpen()) return;
+  if (newEx) {
+    if (tab !== "dl") showTab("dl");
+    setTimeout(function () { tvFocusNode($("ex-now").firstElementChild || $("dl-card")); }, 50);
+  } else if (newDlId) {
+    if (tab !== "dl") showTab("dl");
+    setTimeout(function () { tvFocusNode($("dl-list").querySelector('[data-dl-id="' + newDlId + '"]') || $("dl-card")); }, 50);
+  }
+}
+function tvCheckPkg() {
+  if (!TV || !pkgData) return;
+  const cur = {};
+  let newPkgId = 0;
+  (pkgData.installs || []).forEach(function (p) {
+    if (p.state === "installing" || p.state === "waiting") {
+      cur[p.id] = p.state;
+      if (tvSeen.pkgReady && !newPkgId) {
+        const prev = tvSeen.pkg[p.id];
+        if (!prev || (prev !== "installing" && p.state === "installing")) newPkgId = p.id;
+      }
+    }
+  });
+  if (!tvSeen.pkgReady) {
+    tvSeen.pkg = cur;
+    tvSeen.pkgReady = true;
+    return;
+  }
+  tvSeen.pkg = cur;
+  if (!newPkgId || tvModalOpen()) return;
+  if (tab !== "pkg") showTab("pkg");
+  setTimeout(function () { tvFocusNode($("pkg-installs").querySelector('[data-pkg-id="' + newPkgId + '"]') || $("pkg-installs")); }, 50);
 }
 
 /* ---------- packages ---------- */
@@ -2800,6 +2930,7 @@ async function loadPkg() {
   try { pkgData = await api("GET", "/api/pkg"); } catch (e) { return; }
   const now = JSON.stringify(pkgData);
   if (now !== pkgShown) { pkgShown = now; renderPkg(); }
+  if (TV) tvCheckPkg();
 }
 async function scanPkg() {
   try { await api("POST", "/api/pkg/scan"); } catch (e) { return; }
@@ -2986,6 +3117,7 @@ function renderPkg() {
   pkgData.found.forEach(function (p) { there[p.path] = true; });
   pkgData.installs.forEach(function (p) {
     const box = el("div", "dl"), title = el("div", "name pkg-name"), a = el("div", "actions");
+    box.setAttribute("data-pkg-id", String(p.id));
     title.appendChild(el("span", "", p.name || baseName(p.path)));
     if (p.state === "waiting" || p.state === "installing") busy[p.path] = true;
     if (p.state === "done") installed[p.path] = true;
