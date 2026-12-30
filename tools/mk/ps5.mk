@@ -4,8 +4,13 @@ include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
 DEPS_CC := $(CC)
 DEPS_BUILD := build/ps5/deps
+DEPS_CXX := $(CXX)
+# Prefer llvm-ar so ELF archives built on macOS get a GNU symbol index for ld.lld
+DEPS_AR := $(if $(shell command -v llvm-ar 2>/dev/null),llvm-ar,ar)
+OSSL_TARGET := BSD-x86_64
 all:
-include deps.mk
+include tools/mk/deps.mk
+include tools/mk/torrent.mk
 
 VERSION   := $(shell sed -E -n 's/.*define PSDM_VERSION[[:space:]]+"([^"]+)".*/\1/p' src/version.h | tr -d '\r')
 BUILD_NUM := $(shell sed -E -n 's/.*define PSDM_BUILD[[:space:]]+([0-9]+).*/\1/p' src/version.h | tr -d '\r')
@@ -21,22 +26,26 @@ endif
 CFLAGS    += $(DEPS_INC) -DHAVE_CONFIG_H -D__LIBARCHIVE_BUILD
 LDLIBS    += -lSceHttp -lSceSsl -lSceNet -lSceSystemService -lSceAppInstUtil
 
-SRCS := src/util.c src/log.c src/json.c src/ui_text.c src/http.c src/fs.c src/history.c src/saved.c src/update.c src/exhistory.c src/settings.c src/resolve.c src/torbox.c src/dl.c src/arc.c src/arc_rar.c src/arc_7z.c src/arc_zip.c src/extract.c src/pkg.c src/catch.c src/baidu.c src/web.c src/launcher.c src/main.c
+SRCS := src/util.c src/log.c src/json.c src/ui_text.c src/http.c src/fs.c src/history.c src/saved.c src/update.c src/exhistory.c src/settings.c src/resolve.c src/torbox.c src/tor_rules.c src/dl.c src/arc.c src/arc_rar.c src/arc_7z.c src/arc_zip.c src/extract.c src/pkg.c src/catch.c src/baidu.c src/web.c src/launcher.c src/main.c
 
-OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
+OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/torrent.o
 HEADERS := $(wildcard src/*.h)
 
 all: $(ELF)
 
-$(ELF): $(OBJS) $(DEPS_O)
+$(ELF): $(OBJS) $(DEPS_O) $(TORRENT_A)
 	@mkdir -p dist
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	$(CXX) $(LDFLAGS) $(TORRENT_LD) -o $@ $(OBJS) $(DEPS_O) -Wl,--start-group $(TORRENT_A) -Wl,--end-group $(LDLIBS)
 	@cp $@ dist/PS5-Download-Manager.elf
 	@echo "[+] Built $@ (and dist/PS5-Download-Manager.elf)"
 
 $(BUILD)/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/torrent.o: src/torrent.cpp $(HEADERS) $(GEN)/certs_pem.h | $(TORRENT_A)
+	@mkdir -p $(dir $@)
+	$(CXX) $(TORRENT_CXX) -Wall -Wextra -Wframe-larger-than=8192 -O2 -Isrc -I$(GEN) -c -o $@ $<
 
 # Embedded at build time: the page, the tile's icon and the root certificates
 $(GEN)/web_index.h: web/index.html tools/embed_web.py
@@ -60,7 +69,7 @@ $(GEN)/launcher_icon.h: assets/launcher/icon0.png tools/embed_web.py
 	python3 tools/embed_web.py $< $@ LAUNCHER_ICON
 $(BUILD)/launcher.o: $(GEN)/launcher_icon.h
 
-$(GEN)/certs_pem.h: certs/mozilla-roots.pem tools/embed_web.py
+$(GEN)/certs_pem.h: assets/certs/mozilla-roots.pem tools/embed_web.py
 	@mkdir -p $(GEN)
 	python3 tools/embed_web.py $< $@ CERTS_PEM
 $(BUILD)/http.o: $(GEN)/certs_pem.h

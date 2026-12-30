@@ -18,7 +18,7 @@ Every change is judged against this path, as the user walks it:
 
 ## Read before working
 
-- `SPECS.md`: architecture, contracts, decisions and the build order. Read the section for the area you touch.
+- `docs/SPECS.md`: architecture, contracts, decisions and the build order. Read the section for the area you touch.
 - `README.md`: what users are told. Keep it true when behaviour changes.
 
 ## How work is done
@@ -52,9 +52,9 @@ The gate never runs on a PS5. It does not prove that a download is fast on the c
 
 ## Test builds and releases
 
-- Test build: `make -f ps5.mk VERSION=<x.y.z-label> BUILD_NUM=<n>`. Rename the output to `dist/PS5-Download-Manager-b<n>-test-<topic>.elf` and remove copies it supersedes.
+- Test build: `make -f tools/mk/ps5.mk VERSION=<x.y.z-label> BUILD_NUM=<n>`. Rename the output to `dist/PS5-Download-Manager-b<n>-test-<topic>.elf` and remove copies it supersedes.
 - `dist/` holds one ELF: the test build handed over last. After every gate run or build, delete every other `.elf` there without being asked: older test builds, builds left by other sessions, the gate's `PS5-Download-Manager.elf` and its versioned copy. The maintainer should never have to ask for this. Only during a release does `PS5-Download-Manager.elf` stay, until it is uploaded. Files that are not ELFs are left alone.
-- Release: only when the maintainer asks for one in the chat. Bump `src/version.h`, run the full gate after `make -f ps5.mk clean`, tag `vX.Y.Z` on `main`, and run `gh release create` with `dist/PS5-Download-Manager.elf`. Never mark it as a pre-release. Release notes in English and positive, listing as tested only what was tested on the PS5. Anything left open goes to the maintainer in the chat.
+- Release: only when the maintainer asks for one in the chat. Bump `src/version.h`, run the full gate after `make -f tools/mk/ps5.mk clean`, tag `vX.Y.Z` on `main`, and run `gh release create` with `dist/PS5-Download-Manager.elf`. Never mark it as a pre-release. Release notes in English and positive, listing as tested only what was tested on the PS5. Anything left open goes to the maintainer in the chat.
 
 ## Reading the PS5
 
@@ -64,10 +64,10 @@ The gate never runs on a PS5. It does not prove that a download is fast on the c
 
 ## Hard rules
 
-- **The file manager only works inside the allowed roots** listed in `SPECS.md`. Every path is resolved and checked before any operation. System folders are never written to or deleted.
+- **The file manager only works inside the allowed roots** listed in `docs/SPECS.md`. Every path is resolved and checked before any operation. System folders are never written to or deleted.
 - **Nothing is deleted without the user confirming it on the page.** There is no recycle bin on the PS5.
 - Never inject into or patch system processes, and never read one's memory outside "Link of an open page". Never stop or kill another app's process: the payload replaces only its own running copy, found by its pid file.
-- Never send anything to a host the user did not paste. Four exceptions: links found on a page that a link of the user opened on the PS5, as `SPECS.md` says in "Link of an open page"; `api.torbox.app` with the file links it gives, only after the user saved a TorBox key on the page, as `SPECS.md` says in "TorBox"; the report the user sends from the page to the maintainer's diagnostics API, only when they confirm it, as `SPECS.md` says in "Reports"; and the payload's own updates from this repository's latest GitHub release, as `SPECS.md` says in "Updates". No telemetry.
+- Never send anything to a host the user did not paste. Five exceptions: links found on a page that a link of the user opened on the PS5, as `docs/SPECS.md` says in "Link of an open page"; `api.torbox.app` with the file links it gives, only after the user saved a TorBox key on the page, as `docs/SPECS.md` says in "TorBox"; the report the user sends from the page to the maintainer's diagnostics API, only when they confirm it, as `docs/SPECS.md` says in "Reports"; the trackers, DHT nodes and peers of a torrent the user added, only after they accepted the notice about their IP address, as `docs/SPECS.md` says in "Torrents"; and the payload's own updates from this repository's latest GitHub release, as `docs/SPECS.md` says in "Updates". No telemetry.
 - No warnings in the payload build. Fix the code, don't suppress the warning.
 - Never bypass the gate, and never commit with it red.
 - No new dependency or vendored code without the maintainer asking for it. Vendored code keeps its licence and is listed in `docs/THIRD_PARTY.md`.
@@ -80,7 +80,7 @@ The gate never runs on a PS5. It does not prove that a download is fast on the c
 Only rules you can check by reading a diff.
 
 - Everything in the project is in English: code, comments, logs, docs, commits and releases. Text the user reads (page and notifications) is in English, Portuguese, Spanish, French, German, Russian and Japanese, the languages of OmniPad, following the console's language, with English for any other.
-- C11, `-Wall -Wextra`, no warnings. `snake_case` for functions and variables, `UPPER_CASE` for macros. Public functions carry their module prefix (`dl_*`, `fs_*`, `web_*`). Everything used by one file only is `static`.
+- C11, `-Wall -Wextra`, no warnings. `src/torrent.cpp` alone is C++17, because libtorrent is; no exception leaves it. `snake_case` for functions and variables, `UPPER_CASE` for macros. Public functions carry their module prefix (`dl_*`, `fs_*`, `web_*`). Everything used by one file only is `static`.
 - One `.h` per module, holding only what other modules call, with a one-line comment per declaration.
 - Code that needs the PS5 goes inside `#ifdef __PROSPERO__`, with a host stub in `#else`, so the file still builds for host tests.
 - Comments only when the why is not obvious. When the console forced a decision, say what was seen and when: `/* ... (PS5, 3 Dec) */`.
@@ -107,13 +107,16 @@ Only rules you can check by reading a diff.
 | `src/exhistory.c` | Past extractions and the packages that came out of them |
 | `src/pkg.c` | Packages: what they are, the search for them, and the installation queue |
 | `src/catch.c` | Opens a site's page on the PS5 and finds the file's link |
+| `src/torrent.cpp`, `src/torrent.h` | Torrents: the list, libtorrent's session, seeding, and the files it holds. C++ behind a C header |
+| `src/tor_rules.c` | Torrent decisions that need no engine: when seeding ends, the write window, names, the share of the speed limit |
 | `src/torbox.c` | Magnet links through the user's TorBox account: what it downloads, and the file links it gives |
-| `deps.mk`, `src/deps/`, `tools/get-deps.sh` | The extraction libraries: how they are fetched and built |
+| `tools/mk/deps.mk`, `src/deps/`, `tools/get-deps.sh` | The extraction libraries: how they are fetched and built |
+| `tools/mk/torrent.mk`, `tools/patch_libtorrent.py` | libtorrent, Boost's headers and OpenSSL: how they are built, and our two changes to libtorrent |
 | `src/settings.c` | Speed limit and favourite folders |
 | `src/json.c` | Small JSON reader and writer for the API and the saved state |
 | `src/launcher.c` | Media tab tile (`PSDM00001`) |
 | `src/log.c`, `src/ui_text.c`, `src/util.c` | Log file, notifications and their texts, clock and threads |
-| `certs/mozilla-roots.pem` | Mozilla root certificates, embedded in the ELF |
+| `assets/certs/mozilla-roots.pem` | Mozilla root certificates, embedded in the ELF |
 | `assets/launcher/icon0.png` | Tile icon, a finished 512x512 picture from the maintainer: replace it, never redraw it |
 | `tests/` | Host tests (`make test`) |
 | `tools/` | Embedder, i18n check, mock page server (`python tools/mock_server.py`) |

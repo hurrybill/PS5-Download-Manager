@@ -6,9 +6,10 @@ const source = html.slice(html.indexOf("let pageBuild ="), html.indexOf("/* ----
 const context = {
   fetch: () => new Promise(resolve => pending.push(downloads => resolve({ok:true, json:async () => ({downloads, version:1, build:1})}))),
   renderDownloads() {}, artCss() {}, browserLang: () => "en", langFromUser:true, lang:"en",
-  $: () => ({}), tab:"none", state:null
+  $: () => ({}), tab:"none", state:null, TV:false,
+  loadHistory() {}, loadExtractions() {}, loadPkg() {}
 };
-for (const name of "Phone Job ExNow RestHint Settings Catch Torbox UseTb Update SupportAsk".split(" ")) context["render" + name] = () => {};
+for (const name of "Phone Job ExNow RestHint Settings Catch Torbox UseTb Torrents Update SupportAsk".split(" ")) context["render" + name] = () => {};
 require("vm").runInNewContext(source + "\nthis.locked = id => pendingDownloads.has(id);", context);
 (async () => {
   const stale = context.poll();

@@ -376,9 +376,66 @@ static void read_info(const char *hdrs, size_t len, http_info_t *info)
         http_disposition_name(v, info->filename, sizeof(info->filename));
 }
 
+#define REUSE_SESS_FAILS   3
+#define REUSE_GLOBAL_FAILS 16
+
+static long long g_reuse_ok, g_reuse_fresh, g_reuse_fallbacks;
+static int g_reuse_fails, g_reuse_disabled;
+
+static void url_origin(const char *url, char *out, size_t n)
+{
+    const char *p = strstr(url, "://");
+    if (!p) {
+        out[0] = 0;
+        return;
+    }
+    p += 3;
+    size_t len = (size_t)(p - url) + strcspn(p, "/?#");
+    if (len >= n) len = n - 1;
+    memcpy(out, url, len);
+    out[len] = 0;
+}
+
+static int header_says_close(const char *hdrs, size_t len)
+{
+    char v[128];
+    if (!http_header(hdrs, len, "Connection", v, sizeof(v))) return 0;
+    for (char *p = v; *p; p++) {
+        if (!strncasecmp(p, "close", 5) && (p == v || p[-1] == ' ' || p[-1] == ',' || p[-1] == '\t') &&
+            (p[5] == 0 || p[5] == ' ' || p[5] == ',' || p[5] == '\t'))
+            return 1;
+    }
+    return 0;
+}
+
+static void reuse_record_fallback(int *sess_fails, int *sess_no_reuse, const char *err)
+{
+    int sf = ++(*sess_fails);
+    int gf = __atomic_add_fetch(&g_reuse_fails, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_reuse_fallbacks, 1, __ATOMIC_RELAXED);
+    if (gf <= 5) log_line("http: keep-alive reuse failed (%s), fresh retry succeeded (fallback %d)", err, gf);
+    if (sf >= REUSE_SESS_FAILS) *sess_no_reuse = 1;
+    if (gf >= REUSE_GLOBAL_FAILS && !__atomic_exchange_n(&g_reuse_disabled, 1, __ATOMIC_RELAXED))
+        log_line("http: keep-alive reuse disabled after %d fallbacks; using fresh connections", gf);
+}
+
 /* ---------------------------------------------------------------- PS5: libSceHttp */
 
+struct http_sess {
+    int fd;
+    char origin[288];
+    int reuse_fails, no_reuse;
+#ifdef __PROSPERO__
+    int tmpl, conn;
+    int insecure, has_cookie;
+    char agent[256];
+#endif
+};
+
 struct http_conn {
+    http_sess_t *sess;
+    int reused;
+    volatile int aborted;
     int status;
     const char *hdrs;
     size_t hdr_len;
@@ -396,7 +453,8 @@ struct http_conn {
 #endif
 };
 
-static void conn_free(http_conn_t *c);
+static void sess_close_conn(http_sess_t *s);
+static void conn_free(http_conn_t *c, int keep);
 
 #ifdef PSDM_VERIFIED_TLS
 static mbedtls_x509_crt trusted_roots;
@@ -482,6 +540,7 @@ int sceSslGetMemoryPoolStats(int ssl_ctx, pool_stats_t *st);
 #define SSL_POOL   (16 * 1024 * 1024)
 #define HTTP_POOL  (8 * 1024 * 1024)
 
+
 static int g_http_ctx = -1;
 static int g_ssl_ctx = -1;
 
@@ -491,12 +550,23 @@ static int g_ssl_ctx = -1;
 #define RCVBUF_WANT  (512 * 1024)
 
 static int g_rcvbuf_logs;
+static pthread_mutex_t g_scan_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_scan_epoch;
 
 /* libSceHttp opens its sockets itself and how to reach them before connect is not known, so the
  * connected TCP sockets of this process get the larger buffer right after the request is sent.
  * Only the receive buffer of our own sockets is touched, and only upwards. */
 static void raise_rcvbuf(void)
 {
+    /* Requests already sent before another scan starts share its result.
+     * A socket connected during a scan still gets a subsequent full pass. */
+    unsigned epoch = __atomic_load_n(&g_scan_epoch, __ATOMIC_ACQUIRE);
+    pthread_mutex_lock(&g_scan_lock);
+    if (epoch != __atomic_load_n(&g_scan_epoch, __ATOMIC_RELAXED)) {
+        pthread_mutex_unlock(&g_scan_lock);
+        return;
+    }
+    __atomic_add_fetch(&g_scan_epoch, 1, __ATOMIC_RELEASE);
     int found = 0, raised = 0, before = 0, after = 0;
     for (int fd = 3; fd < 1024; fd++) {
         int type = 0, cur = 0;
@@ -517,8 +587,10 @@ static void raise_rcvbuf(void)
         before = cur;
         after = now;
     }
-    if (g_rcvbuf_logs < 4) {
-        g_rcvbuf_logs++;
+    int report = g_rcvbuf_logs < 4;
+    if (report) g_rcvbuf_logs++;
+    pthread_mutex_unlock(&g_scan_lock);
+    if (report) {
         log_line("http: receive buffers: %d connected socket(s), %d raised (last %d KB -> %d KB)", found, raised,
                  before / 1024, after / 1024);
     }
@@ -571,85 +643,130 @@ void http_log_pools(void)
     sceSslGetMemoryPoolStats(g_ssl_ctx, &s);
     log_line("http: pools used at most: http %zu of %zu KB, ssl %zu of %zu KB", h.max_inuse / 1024, h.pool_size / 1024,
              s.max_inuse / 1024, s.pool_size / 1024);
+    log_line("http: connections: %lld reused, %lld fresh, %lld fallback(s)%s",
+             __atomic_load_n(&g_reuse_ok, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_fresh, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_fallbacks, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_disabled, __ATOMIC_RELAXED) ? " (reuse disabled)" : "");
 }
 
 /* One request, no redirects. NULL when there was no answer (info->error says why). */
-static http_conn_t *native_open(const char *url, const char *range, int insecure, const sent_t *h, http_info_t *info)
+static http_conn_t *native_open(http_sess_t *s, const char *url, const char *range, int insecure, const sent_t *h, http_info_t *info)
 {
-    http_conn_t *c = calloc(1, sizeof(*c));
-    char host[256];
-    int r;
-    if (!c) {
-        snprintf(info->error, sizeof(info->error), "out of memory");
-        return NULL;
-    }
+    char host[256], origin[288];
+    int use_sess = s && !s->no_reuse && !__atomic_load_n(&g_reuse_disabled, __ATOMIC_RELAXED) && !h->method;
     url_host(url, host, sizeof(host));
-    c->fd = -1;
-    c->conn = c->req = -1;
-    c->tmpl = sceHttpCreateTemplate(g_http_ctx, h->agent, HTTP_VER_1_1, 0);
-    if (c->tmpl < 0) {
-        snprintf(info->error, sizeof(info->error), "the HTTP library refused a new request (0x%08x)", (unsigned)c->tmpl);
-        free(c);
-        return NULL;
-    }
-    sceHttpSetResolveTimeOut(c->tmpl, 15 * 1000000);
-    sceHttpSetConnectTimeOut(c->tmpl, 20 * 1000000);
-    sceHttpSetSendTimeOut(c->tmpl, 20 * 1000000);
-    sceHttpSetRecvTimeOut(c->tmpl, 30 * 1000000);
-    sceHttpSetAutoRedirect(c->tmpl, 0);
-    /* GitHub's answers were "header too large" (0x80431073) with the default (PS5, spike, 1 Dec) */
-    sceHttpSetResponseHeaderMaxSize(c->tmpl, HDR_MAX);
-    if (h->cookie) sceHttpSetCookieEnabled(c->tmpl, 0);  /* the given cookie, not the library's own */
-    if (insecure) sceHttpsSetSslCallback(c->tmpl, accept_any, NULL);
-    c->conn = sceHttpCreateConnectionWithURL(c->tmpl, url, 1);
-    if (c->conn < 0) {
-        snprintf(info->error, sizeof(info->error), "bad URL or no connection slot (0x%08x)", (unsigned)c->conn);
-        conn_free(c);
-        return NULL;
-    }
-    c->req = sceHttpCreateRequestWithURL2(c->conn, h->method ? h->method : "GET", url, h->body ? h->body_len : 0);
-    if (c->req < 0) {
-        snprintf(info->error, sizeof(info->error), "the HTTP library refused the request (0x%08x)", (unsigned)c->req);
-        conn_free(c);
-        return NULL;
-    }
-    if (range) sceHttpAddRequestHeader(c->req, "Range", range, HEADER_OVERWRITE);
-    if (h->cookie) sceHttpAddRequestHeader(c->req, "Cookie", h->cookie, HEADER_OVERWRITE);
-    if (h->auth) sceHttpAddRequestHeader(c->req, "Authorization", h->auth, HEADER_OVERWRITE);
-    if (h->referer[0]) sceHttpAddRequestHeader(c->req, "Referer", h->referer, HEADER_OVERWRITE);
-    if (h->type) sceHttpAddRequestHeader(c->req, "Content-Type", h->type, HEADER_OVERWRITE);
-    r = sceHttpSendRequest(c->req, h->body, h->body ? h->body_len : 0);
-    if (r < 0) {
-        int ssl_err = 0;
-        uint32_t detail = 0;
-        if (sceHttpsGetSslError(c->req, &ssl_err, &detail) == 0 && (ssl_err || detail)) {
-            info->cert_error = (detail & 0x3E) != 0;
-            snprintf(info->error, sizeof(info->error), "%s: %s (ssl 0x%08x, detail 0x%x)", host,
-                     info->cert_error ? "certificate not trusted" : "secure connection failed", (unsigned)ssl_err,
-                     (unsigned)detail);
-        } else {
-            snprintf(info->error, sizeof(info->error), "%s: no answer (0x%08x)", host, (unsigned)r);
+    url_origin(url, origin, sizeof(origin));
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        http_conn_t *c = calloc(1, sizeof(*c));
+        int r, reused = 0;
+        if (!c) {
+            snprintf(info->error, sizeof(info->error), "out of memory");
+            return NULL;
         }
-        conn_free(c);
-        return NULL;
+        c->sess = use_sess ? s : NULL;
+        c->fd = -1;
+        c->tmpl = c->conn = c->req = -1;
+        if (use_sess && s->conn >= 0) {
+            int same = !strcmp(s->origin, origin) && s->insecure == insecure && s->has_cookie == (h->cookie != NULL) &&
+                       !strcmp(s->agent, h->agent);
+            if (same) {
+                c->tmpl = s->tmpl;
+                c->conn = s->conn;
+                reused = 1;
+            } else {
+                sess_close_conn(s);
+            }
+        }
+        if (!reused) {
+            int tmpl = sceHttpCreateTemplate(g_http_ctx, h->agent, HTTP_VER_1_1, 0);
+            if (tmpl < 0) {
+                snprintf(info->error, sizeof(info->error), "the HTTP library refused a new request (0x%08x)", (unsigned)tmpl);
+                free(c);
+                return NULL;
+            }
+            sceHttpSetResolveTimeOut(tmpl, 15 * 1000000);
+            sceHttpSetConnectTimeOut(tmpl, 20 * 1000000);
+            sceHttpSetSendTimeOut(tmpl, 20 * 1000000);
+            sceHttpSetRecvTimeOut(tmpl, 30 * 1000000);
+            sceHttpSetAutoRedirect(tmpl, 0);
+            /* GitHub's answers were "header too large" (0x80431073) with the default (PS5, spike, 1 Dec) */
+            sceHttpSetResponseHeaderMaxSize(tmpl, HDR_MAX);
+            if (h->cookie) sceHttpSetCookieEnabled(tmpl, 0);  /* the given cookie, not the library's own */
+            if (insecure) sceHttpsSetSslCallback(tmpl, accept_any, NULL);
+            int conn = sceHttpCreateConnectionWithURL(tmpl, url, 1);
+            if (conn < 0) {
+                snprintf(info->error, sizeof(info->error), "bad URL or no connection slot (0x%08x)", (unsigned)conn);
+                sceHttpDeleteTemplate(tmpl);
+                free(c);
+                return NULL;
+            }
+            c->tmpl = tmpl;
+            c->conn = conn;
+            if (use_sess) {
+                s->tmpl = tmpl;
+                s->conn = conn;
+                s->insecure = insecure;
+                s->has_cookie = h->cookie != NULL;
+                snprintf(s->origin, sizeof(s->origin), "%s", origin);
+                snprintf(s->agent, sizeof(s->agent), "%s", h->agent);
+            }
+        }
+        c->reused = reused;
+        c->req = sceHttpCreateRequestWithURL2(c->conn, h->method ? h->method : "GET", url, h->body ? h->body_len : 0);
+        if (c->req < 0) {
+            snprintf(info->error, sizeof(info->error), "the HTTP library refused the request (0x%08x)", (unsigned)c->req);
+            conn_free(c, 0);
+            if (reused && attempt == 0) continue;
+            return NULL;
+        }
+        if (range) sceHttpAddRequestHeader(c->req, "Range", range, HEADER_OVERWRITE);
+        if (h->cookie) sceHttpAddRequestHeader(c->req, "Cookie", h->cookie, HEADER_OVERWRITE);
+        if (h->auth) sceHttpAddRequestHeader(c->req, "Authorization", h->auth, HEADER_OVERWRITE);
+        if (h->referer[0]) sceHttpAddRequestHeader(c->req, "Referer", h->referer, HEADER_OVERWRITE);
+        if (h->type) sceHttpAddRequestHeader(c->req, "Content-Type", h->type, HEADER_OVERWRITE);
+        r = sceHttpSendRequest(c->req, h->body, h->body ? h->body_len : 0);
+        if (r < 0) {
+            int ssl_err = 0;
+            uint32_t detail = 0;
+            int aborted = c->aborted;
+            if (sceHttpsGetSslError(c->req, &ssl_err, &detail) == 0 && (ssl_err || detail)) {
+                info->cert_error = (detail & 0x3E) != 0;
+                snprintf(info->error, sizeof(info->error), "%s: %s (ssl 0x%08x, detail 0x%x)", host,
+                         info->cert_error ? "certificate not trusted" : "secure connection failed", (unsigned)ssl_err,
+                         (unsigned)detail);
+            } else {
+                snprintf(info->error, sizeof(info->error), "%s: no answer (0x%08x)", host, (unsigned)r);
+            }
+            conn_free(c, 0);
+            if (reused && attempt == 0 && !aborted) continue;
+            return NULL;
+        }
+        if (!reused) raise_rcvbuf();
+        r = sceHttpGetStatusCode(c->req, &c->status);
+        if (r < 0) {
+            int aborted = c->aborted;
+            snprintf(info->error, sizeof(info->error), "%s: bad answer (0x%08x)", host, (unsigned)r);
+            conn_free(c, 0);
+            if (reused && attempt == 0 && !aborted) continue;
+            return NULL;
+        }
+        char *got = NULL;
+        size_t got_len = 0;
+        if (sceHttpGetAllResponseHeaders(c->req, &got, &got_len) == 0 && got) {
+            c->hdrs = got;
+            c->hdr_len = got_len;
+        } else {
+            c->hdrs = "";
+            c->hdr_len = 0;
+        }
+        if (reused) __atomic_add_fetch(&g_reuse_ok, 1, __ATOMIC_RELAXED);
+        else __atomic_add_fetch(&g_reuse_fresh, 1, __ATOMIC_RELAXED);
+        if (attempt == 1 && use_sess) reuse_record_fallback(&s->reuse_fails, &s->no_reuse, info->error);
+        return c;
     }
-    raise_rcvbuf();
-    r = sceHttpGetStatusCode(c->req, &c->status);
-    if (r < 0) {
-        snprintf(info->error, sizeof(info->error), "%s: bad answer (0x%08x)", host, (unsigned)r);
-        conn_free(c);
-        return NULL;
-    }
-    char *got = NULL;
-    size_t got_len = 0;
-    if (sceHttpGetAllResponseHeaders(c->req, &got, &got_len) == 0 && got) {
-        c->hdrs = got;
-        c->hdr_len = got_len;
-    } else {
-        c->hdrs = "";
-        c->hdr_len = 0;
-    }
-    return c;
+    return NULL;
 }
 
 #else
@@ -664,6 +781,11 @@ int http_init(void)
 
 void http_log_pools(void)
 {
+    log_line("http: connections: %lld reused, %lld fresh, %lld fallback(s)%s",
+             __atomic_load_n(&g_reuse_ok, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_fresh, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_fallbacks, __ATOMIC_RELAXED),
+             __atomic_load_n(&g_reuse_disabled, __ATOMIC_RELAXED) ? " (reuse disabled)" : "");
 }
 #endif
 
@@ -676,22 +798,75 @@ int http_roots_loaded(void)
 #endif
 }
 
-static void conn_free(http_conn_t *c)
+static void sess_close_conn(http_sess_t *s)
+{
+#ifdef __PROSPERO__
+    if (s->conn >= 0) {
+        sceHttpDeleteConnection(s->conn);
+        s->conn = -1;
+    }
+    if (s->tmpl >= 0) {
+        sceHttpDeleteTemplate(s->tmpl);
+        s->tmpl = -1;
+    }
+#endif
+    if (s->fd >= 0) {
+        close(s->fd);
+        s->fd = -1;
+    }
+    s->origin[0] = 0;
+}
+
+http_sess_t *http_sess_new(void)
+{
+    http_sess_t *s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    s->fd = -1;
+#ifdef __PROSPERO__
+    s->tmpl = s->conn = -1;
+#endif
+    return s;
+}
+
+void http_sess_free(http_sess_t *s)
+{
+    if (!s) return;
+    sess_close_conn(s);
+    free(s);
+}
+
+static void conn_free(http_conn_t *c, int keep)
 {
 #ifdef __PROSPERO__
     if (c->fd < 0) {
         if (c->req >= 0) sceHttpDeleteRequest(c->req);
-        if (c->conn >= 0) sceHttpDeleteConnection(c->conn);
-        if (c->tmpl >= 0) sceHttpDeleteTemplate(c->tmpl);
+        if (c->sess) {
+            if (!keep) sess_close_conn(c->sess);
+        } else {
+            if (c->conn >= 0) sceHttpDeleteConnection(c->conn);
+            if (c->tmpl >= 0) sceHttpDeleteTemplate(c->tmpl);
+        }
+        free(c);
+        return;
     }
 #endif
 #ifdef PSDM_VERIFIED_TLS
     if (c->tls) {
         mbedtls_ssl_free(c->tls);
         free(c->tls);
+        keep = 0;
     }
 #endif
-    if (c->fd >= 0) close(c->fd);
+    if (c->sess) {
+        if (keep) c->sess->fd = c->fd;
+        else {
+            if (c->fd >= 0) close(c->fd);
+            c->sess->fd = -1;
+            c->sess->origin[0] = 0;
+        }
+    } else if (c->fd >= 0) {
+        close(c->fd);
+    }
     free(c->buf);
     free(c);
 }
@@ -929,7 +1104,7 @@ static int transport_write(http_conn_t *c, const char *data, size_t n)
     return 1;
 }
 
-static http_conn_t *socket_open(const char *url, const char *range, const sent_t *sent,
+static http_conn_t *socket_open(http_sess_t *s, const char *url, const char *range, const sent_t *sent,
                                 const char *form, http_info_t *info)
 {
     const int secure = !strncmp(url, "https://", 8);
@@ -940,8 +1115,9 @@ static http_conn_t *socket_open(const char *url, const char *range, const sent_t
     }
 #endif
     if (!secure && strncmp(url, "http://", 7)) return NULL;
-    char host[256], port[8];
+    char host[256], port[8], origin[288];
     snprintf(port, sizeof(port), "%s", secure ? "443" : "80");
+    url_origin(url, origin, sizeof(origin));
     const char *h = url + (secure ? 8 : 7);
     size_t hl = strcspn(h, "/?#");
     if (!hl || hl >= sizeof(host)) return NULL;
@@ -952,81 +1128,113 @@ static http_conn_t *socket_open(const char *url, const char *range, const sent_t
         snprintf(port, sizeof(port), "%s", colon + 1);
         *colon = 0;
     }
-    int fd = open_socket(host, port, info);
-    if (fd < 0) return NULL;
-    http_conn_t *c = calloc(1, sizeof(*c));
-    if (c) c->buf = malloc(HDR_MAX + 1);
-    if (!c || !c->buf) {
-        free(c);
-        close(fd);
-        snprintf(info->error, sizeof(info->error), "out of memory");
-        return NULL;
-    }
-    c->fd = fd;
-#ifdef PSDM_VERIFIED_TLS
-    if (secure && !verify_socket(c, host, info)) {
-        conn_free(c);
-        return NULL;
-    }
-#endif
-    if (!strcmp(host, "passport.baidu.com") && !strncmp(path, "/channel/unicast?", 17)) {
-        struct timeval poll_timeout = { 37, 0 };
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &poll_timeout, sizeof(poll_timeout));
-    }
-    const char *method = form ? "POST" : (sent->method ? sent->method : "GET");
-    const char *body_ptr = form ? form : sent->body;
-    size_t body_len = form ? strlen(form) : (sent->body ? sent->body_len : 0);
-    const char *ctype = form ? "application/x-www-form-urlencoded" : (sent->type ? sent->type : "application/octet-stream");
-    char *req = malloc(REQ_MAX);
-    int n = !req ? -1 : snprintf(req, REQ_MAX, "%s %s%s HTTP/1.1\r\nHost: %.*s\r\nUser-Agent: %s\r\n%s%s%s%s%s%s%s%s%s%s%s%sConnection: close\r\n",
-                     method,
-                     *path == '/' ? "" : "/", path, (int)hl, h, sent->agent, range ? "Range: " : "", range ? range : "",
-                     range ? "\r\n" : "", sent->cookie ? "Cookie: " : "", sent->cookie ? sent->cookie : "", sent->cookie ? "\r\n" : "",
-                     sent->auth ? "Authorization: " : "", sent->auth ? sent->auth : "", sent->auth ? "\r\n" : "",
-                     sent->referer[0] ? "Referer: " : "", sent->referer, sent->referer[0] ? "\r\n" : "");
-    if (n > 0 && (size_t)n < REQ_MAX) {
-        int extra = body_ptr ? snprintf(req + n, REQ_MAX - (size_t)n,
-            "Content-Type: %s\r\nContent-Length: %zu\r\n\r\n", ctype, body_len)
-            : snprintf(req + n, REQ_MAX - (size_t)n, "\r\n");
-        n = extra < 0 ? -1 : n + extra;
-    }
-    int went = n > 0 && (size_t)n < REQ_MAX && transport_write(c, req, (size_t)n) &&
-               (!body_ptr || !body_len || transport_write(c, body_ptr, body_len));
-    free(req);
-    if (!went) {
-        snprintf(info->error, sizeof(info->error), "%s: send failed", host);
-        conn_free(c);
-        return NULL;
-    }
-    size_t got = 0;
-    char *end = NULL;
-    while (got < HDR_MAX) {
-        int r = transport_read(c, c->buf + got, HDR_MAX - got);
-        if (r <= 0) break;
-        got += (size_t)r;
-        c->buf[got] = 0;
-        if ((end = strstr(c->buf, "\r\n\r\n")) != NULL) break;
-    }
-    if (!end || sscanf(c->buf, "HTTP/%*s %d", &c->status) != 1) {
-        snprintf(info->error, sizeof(info->error), "%s: %s", host, got ? "bad answer" : "connection closed");
-        conn_free(c);
-        return NULL;
-    }
-    c->hdrs = c->buf;
-    c->hdr_len = (size_t)(end - c->buf) + 2;
-    c->body_off = (size_t)(end - c->buf) + 4;
-    c->body_len = got - c->body_off;
-    char v[64];
-    c->remaining = http_header(c->hdrs, c->hdr_len, "Content-Length", v, sizeof(v)) ? strtoll(v, NULL, 10) : -1;
-    if (http_header(c->hdrs, c->hdr_len, "Transfer-Encoding", v, sizeof(v))) {
-        if (strcasecmp(v, "chunked") != 0 || c->remaining >= 0) {
-            snprintf(info->error, sizeof(info->error), "unsupported HTTP body framing");
-            conn_free(c);
+    int use_sess = s && !secure && !form && !sent->method && !s->no_reuse &&
+                   !__atomic_load_n(&g_reuse_disabled, __ATOMIC_RELAXED);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int fd = -1, reused = 0;
+        if (use_sess && s->fd >= 0) {
+            if (!strcmp(s->origin, origin)) {
+                fd = s->fd;
+                reused = 1;
+            } else {
+                sess_close_conn(s);
+            }
+        }
+        if (!reused) {
+            if (use_sess) sess_close_conn(s);
+            fd = open_socket(host, port, info);
+            if (fd < 0) return NULL;
+            if (use_sess) {
+                s->fd = fd;
+                snprintf(s->origin, sizeof(s->origin), "%s", origin);
+            }
+        }
+        http_conn_t *c = calloc(1, sizeof(*c));
+        if (c) c->buf = malloc(HDR_MAX + 1);
+        if (!c || !c->buf) {
+            free(c);
+            if (use_sess) sess_close_conn(s);
+            else close(fd);
+            snprintf(info->error, sizeof(info->error), "out of memory");
             return NULL;
         }
-        c->chunked = 1;
+        c->sess = use_sess ? s : NULL;
+        c->reused = reused;
+        c->fd = fd;
+#ifdef PSDM_VERIFIED_TLS
+        if (secure && !verify_socket(c, host, info)) {
+            conn_free(c, 0);
+            return NULL;
+        }
+#endif
+        if (!strcmp(host, "passport.baidu.com") && !strncmp(path, "/channel/unicast?", 17)) {
+            struct timeval poll_timeout = { 37, 0 };
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &poll_timeout, sizeof(poll_timeout));
+        }
+        const char *method = form ? "POST" : (sent->method ? sent->method : "GET");
+        const char *body_ptr = form ? form : sent->body;
+        size_t body_len = form ? strlen(form) : (sent->body ? sent->body_len : 0);
+        const char *ctype = form ? "application/x-www-form-urlencoded" : (sent->type ? sent->type : "application/octet-stream");
+        char *req = malloc(REQ_MAX);
+        int n = !req ? -1 : snprintf(req, REQ_MAX, "%s %s%s HTTP/1.1\r\nHost: %.*s\r\nUser-Agent: %s\r\n%s%s%s%s%s%s%s%s%s%s%s%sConnection: %s\r\n",
+                         method,
+                         *path == '/' ? "" : "/", path, (int)hl, h, sent->agent, range ? "Range: " : "", range ? range : "",
+                         range ? "\r\n" : "", sent->cookie ? "Cookie: " : "", sent->cookie ? sent->cookie : "", sent->cookie ? "\r\n" : "",
+                         sent->auth ? "Authorization: " : "", sent->auth ? sent->auth : "", sent->auth ? "\r\n" : "",
+                         sent->referer[0] ? "Referer: " : "", sent->referer, sent->referer[0] ? "\r\n" : "",
+                         use_sess ? "keep-alive" : "close");
+        if (n > 0 && (size_t)n < REQ_MAX) {
+            int extra = body_ptr ? snprintf(req + n, REQ_MAX - (size_t)n,
+                "Content-Type: %s\r\nContent-Length: %zu\r\n\r\n", ctype, body_len)
+                : snprintf(req + n, REQ_MAX - (size_t)n, "\r\n");
+            n = extra < 0 ? -1 : n + extra;
+        }
+        int went = n > 0 && (size_t)n < REQ_MAX && transport_write(c, req, (size_t)n) &&
+                   (!body_ptr || !body_len || transport_write(c, body_ptr, body_len));
+        free(req);
+        if (!went) {
+            int aborted = c->aborted;
+            snprintf(info->error, sizeof(info->error), "%s: send failed", host);
+            conn_free(c, 0);
+            if (reused && attempt == 0 && !aborted) continue;
+            return NULL;
+        }
+        size_t got = 0;
+        char *end = NULL;
+        while (got < HDR_MAX) {
+            int r = transport_read(c, c->buf + got, HDR_MAX - got);
+            if (r <= 0) break;
+            got += (size_t)r;
+            c->buf[got] = 0;
+            if ((end = strstr(c->buf, "\r\n\r\n")) != NULL) break;
+        }
+        if (!end || sscanf(c->buf, "HTTP/%*s %d", &c->status) != 1) {
+            int aborted = c->aborted;
+            snprintf(info->error, sizeof(info->error), "%s: %s", host, got ? "bad answer" : "connection closed");
+            conn_free(c, 0);
+            if (reused && attempt == 0 && !aborted) continue;
+            return NULL;
+        }
+        c->hdrs = c->buf;
+        c->hdr_len = (size_t)(end - c->buf) + 2;
+        c->body_off = (size_t)(end - c->buf) + 4;
+        c->body_len = got - c->body_off;
+        char v[64];
+        c->remaining = http_header(c->hdrs, c->hdr_len, "Content-Length", v, sizeof(v)) ? strtoll(v, NULL, 10) : -1;
+        if (http_header(c->hdrs, c->hdr_len, "Transfer-Encoding", v, sizeof(v))) {
+            if (strcasecmp(v, "chunked") != 0 || c->remaining >= 0) {
+                snprintf(info->error, sizeof(info->error), "unsupported HTTP body framing");
+                conn_free(c, 0);
+                return NULL;
+            }
+            c->chunked = 1;
+        }
+        if (reused) __atomic_add_fetch(&g_reuse_ok, 1, __ATOMIC_RELAXED);
+        else __atomic_add_fetch(&g_reuse_fresh, 1, __ATOMIC_RELAXED);
+        if (attempt == 1 && use_sess) reuse_record_fallback(&s->reuse_fails, &s->no_reuse, info->error);
+        return c;
     }
-    return c;
+    return NULL;
 }
 
 static int body_read(http_conn_t *c, void *buf, size_t n)
@@ -1100,25 +1308,41 @@ int http_read(http_conn_t *c, void *buf, size_t n)
 void http_abort(http_conn_t *c)
 {
     if (!c) return;
+    c->aborted = 1;
     if (c->fd >= 0) shutdown(c->fd, SHUT_RDWR);
 #ifdef __PROSPERO__
     else if (c->req >= 0) sceHttpAbortRequest(c->req);
 #endif
 }
 
-void http_close(http_conn_t *c)
+void http_close_reuse(http_conn_t *c, int reusable)
 {
-    if (c) conn_free(c);
+    if (!c) return;
+    int keep = reusable && c->sess && !c->aborted && !c->sess->no_reuse &&
+               !__atomic_load_n(&g_reuse_disabled, __ATOMIC_RELAXED) &&
+               (c->status == 200 || c->status == 206) && !header_says_close(c->hdrs, c->hdr_len);
+    if (c->fd >= 0) {
+        if (c->chunked || c->remaining != 0) keep = 0;
+#ifdef PSDM_VERIFIED_TLS
+        if (c->tls) keep = 0;
+#endif
+    }
+    conn_free(c, keep);
 }
 
-static http_conn_t *open_once(const char *url, const char *range, int insecure, const sent_t *sent, http_info_t *info)
+void http_close(http_conn_t *c)
+{
+    http_close_reuse(c, 0);
+}
+
+static http_conn_t *open_once(http_sess_t *s, const char *url, const char *range, int insecure, const sent_t *sent, http_info_t *info)
 {
 #ifdef __PROSPERO__
-    if (insecure || strncmp(url, "https://", 8)) return native_open(url, range, insecure, sent, info);
+    if (insecure || strncmp(url, "https://", 8)) return native_open(s, url, range, insecure, sent, info);
 #else
     (void)insecure;
 #endif
-    return socket_open(url, range, sent, NULL, info);
+    return socket_open(s, url, range, sent, NULL, info);
 }
 
 http_conn_t *http_baidu_request(const char *url, const char *form, const char *cookie, const char *referer, int *status,
@@ -1135,7 +1359,7 @@ http_conn_t *http_baidu_request(const char *url, const char *form, const char *c
                       !strpbrk(referer, " #\\") && !strncmp(referer, "https://pan.baidu.com/", 22)))) {
         snprintf(sent.referer, sizeof(sent.referer), "%s", referer ? referer : "https://pan.baidu.com/");
         http_info_t info = { 0 };
-        http_conn_t *c = socket_open(url, NULL, &sent, form, &info);
+        http_conn_t *c = socket_open(NULL, url, NULL, &sent, form, &info);
         if (c) {
             *status = c->status;
             if (headers) headers(context, c->hdrs, c->hdr_len);
@@ -1161,7 +1385,7 @@ int http_baidu_ticket(const char *url, const char *token, char *out, size_t capa
     int n = snprintf(input, HTTP_URL_MAX, "%s%caccess_token=%s", url, strchr(url, '?') ? '&' : '?', token);
     sent_t sent = { .agent = BAIDU_AGENT };
     http_info_t info = { 0 };
-    http_conn_t *c = n > 0 && n < HTTP_URL_MAX ? socket_open(input, "bytes=0-0", &sent, NULL, &info) : NULL;
+    http_conn_t *c = n > 0 && n < HTTP_URL_MAX ? socket_open(NULL, input, "bytes=0-0", &sent, NULL, &info) : NULL;
     int ok = c && (c->status == 302 || c->status == 303 || c->status == 307 || c->status == 308) &&
              http_header(c->hdrs, c->hdr_len, "Location", location, HTTP_URL_MAX) &&
              strlen(location) < HTTP_URL_MAX - 1 && http_url_resolve(url, location, out, capacity) &&
@@ -1181,8 +1405,9 @@ static uint64_t url_hash(const char *s)
     return h;
 }
 
-http_conn_t *http_get(const char *url, long long start, long long end, int insecure, const http_opts_t *opts,
-                      const char *site, http_info_t *info, char *final_url, size_t final_n)
+http_conn_t *http_get_reuse(http_sess_t *s, const char *url, long long start, long long end, int insecure,
+                            const http_opts_t *opts, const char *site, http_info_t *info, char *final_url,
+                            size_t final_n)
 {
     char range[64], where[256];
     sent_t sent;
@@ -1217,7 +1442,7 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
             break;
         }
         pick_headers(opts, site, cur, &sent);
-        c = open_once(cur, start >= 0 ? range : NULL, insecure, &sent, info);
+        c = open_once(s, cur, start >= 0 ? range : NULL, insecure, &sent, info);
         if (!c) break;
         info->status = c->status;
         if (c->status >= 300 && c->status < 400 && http_header(c->hdrs, c->hdr_len, "Location", loc, HTTP_URL_MAX)) {
@@ -1274,6 +1499,12 @@ http_conn_t *http_get(const char *url, long long start, long long end, int insec
     return c;
 }
 
+http_conn_t *http_get(const char *url, long long start, long long end, int insecure, const http_opts_t *opts,
+                      const char *site, http_info_t *info, char *final_url, size_t final_n)
+{
+    return http_get_reuse(NULL, url, start, end, insecure, opts, site, info, final_url, final_n);
+}
+
 int http_call(const char *method, const char *url, int insecure, const char *auth, const char *type, const char *body, size_t body_len,
               char *out, size_t n, int *status, char *err, size_t errn)
 {
@@ -1289,7 +1520,7 @@ int http_call(const char *method, const char *url, int insecure, const char *aut
     sent.body_len = body_len;
     out[0] = 0;
     *status = 0;
-    http_conn_t *c = open_once(url, NULL, insecure, &sent, &info);
+    http_conn_t *c = open_once(NULL, url, NULL, insecure, &sent, &info);
     if (!c) {
         snprintf(err, errn, "%s", info.error);
         return 0;

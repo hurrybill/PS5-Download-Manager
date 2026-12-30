@@ -14,6 +14,7 @@
 #include "pkg.h"
 #include "settings.h"
 #include "torbox.h"
+#include "torrent.h"
 #include "ui_text.h"
 #include "util.h"
 #include "version.h"
@@ -209,6 +210,8 @@ static void send_state(int fd, const char *head)
     tb_json(&b);
     jb_printf(&b, ",");
     upd_json(&b);
+    jb_printf(&b, ",");
+    tor_state_json(&b);
     jb_printf(&b, ",\"support\":%s}", settings_support_due(history_done_count(), (long long)time(NULL)) ? "true" : "false");
     respond_json(fd, 200, &b);
     jb_free(&b);
@@ -348,7 +351,7 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
         json_str(body, "name", name, sizeof(name));
         json_str(body, "source", source, sizeof(source));
         int mode = http_source_parse(source);
-        int id = 0, conns = (int)json_num(body, "connections", 0);
+        int id = 0, conns = (int)json_num(body, "connections", mode == HTTP_WEB ? 32 : 4);
         if (mode < 0) snprintf(err, sizeof(err), "unknown download source");
         else if (read_opts(body, &opts, err, sizeof(err))) {
             if (mode == HTTP_WEB) id = dl_add(url, dir, name, conns, json_bool(body, "insecure", 1), opts, err, sizeof(err));
@@ -385,6 +388,9 @@ static void api_downloads(int fd, const char *method, const char *rest, const ch
         respond_result(fd, dl_resume(id), NULL);
     } else if (!strcmp(action, "/retry")) {
         respond_result(fd, dl_retry(id, json_get(body, "insecure") ? json_bool(body, "insecure", 0) : -1), NULL);
+    } else if (!strcmp(action, "/conns")) {
+        int c = (int)json_num(body, "connections", -1);
+        respond_result(fd, c >= 0 && dl_set_conns(id, c), "invalid connections");
     } else if (!strcmp(action, "/url")) {
         int ok = json_str(body, "url", url, sizeof(url)) && read_opts(body, &opts, err, sizeof(err)) &&
                  dl_set_url(id, url, opts, 1, err, sizeof(err));
@@ -508,7 +514,7 @@ static void api_torbox(int fd, const char *method, const char *rest, const char 
     if (!rest[0] && !strcmp(method, "POST")) {
         int ok = (json_str(body, "link", magnet, sizeof(magnet)) || json_str(body, "magnet", magnet, sizeof(magnet))) &&
                  json_str(body, "dir", dir, sizeof(dir));
-        respond_result(fd, ok && tb_add(magnet, dir, (int)json_num(body, "connections", 0), err, sizeof(err)), err[0] ? err : "link and dir are required");
+        respond_result(fd, ok && tb_add(magnet, dir, (int)json_num(body, "connections", 32), err, sizeof(err)), err[0] ? err : "link and dir are required");
         memset(magnet, 0, sizeof(magnet));
     } else if (!strcmp(rest, "/key") && !strcmp(method, "POST")) {
         int ok = json_str(body, "key", key, sizeof(key));
@@ -531,8 +537,73 @@ static void api_torbox(int fd, const char *method, const char *rest, const char 
     }
 }
 
-/* Reads the request: head, then a body of Content-Length bytes. Returns the head length or 0. */
-static size_t read_request(int fd, char *head, char **body)
+/* The ids of a torrent's files in body: how many, or -1 */
+static int torrent_files(const char *body, int *ids)
+{
+    const char *item, *p = json_get(body, "files");
+    int n = 0;
+    if (!p || *p != '[') return -1;
+    while (n < TOR_FILES_MAX && (p = json_next(p, &item)) != NULL) ids[n++] = atoi(item);
+    return n;
+}
+
+/* GET, POST and DELETE /api/torrents[/...], as docs/SPECS.md lists them */
+static void api_torrents(int fd, const char *method, const char *rest, const char *query, const char *body, size_t len)
+{
+    static char link[8192];
+    static int ids[TOR_FILES_MAX];
+    char err[192] = "", dir[FS_PATH_MAX] = "", path[FS_PATH_MAX], what[16] = "", yes[8] = "";
+    int id = atoi(rest), post = !strcmp(method, "POST"), added = -1, n;
+    sscanf(rest, "%*d/%15s", what);
+    if (post && !rest[0]) {
+        if (json_str(body, "link", link, sizeof(link)) && json_str(body, "dir", dir, sizeof(dir))) added = tor_add_link(link, dir, err, sizeof(err));
+        else added = 0;
+        memset(link, 0, sizeof(link));
+    } else if (post && !strcmp(rest, "file")) {
+        query_get(query, "dir", dir, sizeof(dir));
+        added = tor_add_data(body, len, dir, err, sizeof(err));
+    } else if (post && !strcmp(rest, "open")) {
+        added = json_str(body, "path", path, sizeof(path)) && json_str(body, "dir", dir, sizeof(dir)) ? tor_add_path(path, dir, err, sizeof(err)) : 0;
+    } else if (post && !strcmp(rest, "settings")) {
+        respond_result(fd, tor_settings(body), "not saved");
+        return;
+    }
+    if (added >= 0) {
+        jb_t b;
+        jb_init(&b);
+        jb_printf(&b, "{\"ok\":true,\"id\":%d}", added);
+        if (added) respond_json(fd, 200, &b);
+        else respond_result(fd, 0, err[0] ? err : "link and dir are required");
+        jb_free(&b);
+    } else if (id > 0 && !what[0] && !strcmp(method, "GET")) {
+        jb_t b;
+        jb_init(&b);
+        if (tor_detail_json(id, &b)) respond_json(fd, 200, &b);
+        else respond(fd, 404, "text/plain", NULL, "not found", 9);
+        jb_free(&b);
+    } else if (id > 0 && !what[0] && !strcmp(method, "DELETE")) {
+        query_get(query, "files", yes, sizeof(yes));
+        respond_result(fd, tor_remove(id, !strcmp(yes, "1")), "no such torrent");
+    } else if (id > 0 && post && (!strcmp(what, "start") || !strcmp(what, "files"))) {
+        json_str(body, "dir", dir, sizeof(dir));
+        n = torrent_files(body, ids);
+        int ok = n >= 0 && (what[0] == 's' ? tor_start(id, ids, n, dir, err, sizeof(err)) : tor_set_files(id, ids, n, err, sizeof(err)));
+        respond_result(fd, ok, err[0] ? err : "files is required");
+    } else if (id > 0 && post && !strcmp(what, "pause")) {
+        respond_result(fd, tor_pause(id), NULL);
+    } else if (id > 0 && post && !strcmp(what, "resume")) {
+        respond_result(fd, tor_resume(id), NULL);
+    } else if (id > 0 && post && !strcmp(what, "check")) {
+        respond_result(fd, tor_check(id), NULL);
+    } else if (id > 0 && post && !strcmp(what, "seed")) {
+        respond_result(fd, tor_seed(id, json_bool(body, "on", 1), (int)json_num(body, "goal", TOR_GOAL_DEFAULT - 1)), NULL);
+    } else {
+        respond(fd, 404, "text/plain", NULL, "not found", 9);
+    }
+}
+
+/* Reads the request: head, then a body of Content-Length bytes, *body_len of them. Returns the head length or 0. */
+static size_t read_request(int fd, char *head, char **body, size_t *body_len)
 {
     size_t n = 0;
     char *end = NULL;
@@ -552,7 +623,9 @@ static size_t read_request(int fd, char *head, char **body)
             len = (size_t)strtoul(h + 15, NULL, 10);
             break;
         }
-    if (len > BODY_MAX) len = BODY_MAX;
+    /* One byte over is kept, so that a file that is too big is refused and not cut */
+    size_t most = !strncmp(head, "POST /api/torrents/file", 23) ? TOR_FILE_MAX + 1 : BODY_MAX;
+    if (len > most) len = most;
     *body = malloc(len + 1);
     if (!*body) return 0;
     if (have > len) have = len;
@@ -563,6 +636,7 @@ static size_t read_request(int fd, char *head, char **body)
         have += (size_t)r;
     }
     (*body)[have] = 0;
+    *body_len = have;
     head[head_len] = 0;
     return head_len;
 }
@@ -587,7 +661,8 @@ static void handle(int fd, int local)
 {
     static char head[HEAD_MAX];
     char *body = NULL;
-    if (!read_request(fd, head, &body)) {
+    size_t body_len = 0;
+    if (!read_request(fd, head, &body, &body_len)) {
         free(body);
         return;
     }
@@ -670,6 +745,8 @@ static void handle(int fd, int local)
         api_catch(fd, target + 10, body);
     } else if (!strncmp(target, "/api/torbox", 11) && (target[11] == 0 || target[11] == '/')) {
         api_torbox(fd, method, target + 11, body);
+    } else if (!strncmp(target, "/api/torrents", 13) && (target[13] == 0 || target[13] == '/')) {
+        api_torrents(fd, method, target[13] ? target + 14 : "", query, body, body_len);
     } else if (!strncmp(target, "/api/fs/", 8)) {
         api_fs(fd, method, target + 8, query, body);
     } else if (!strcmp(target, "/api/settings") && !strcmp(method, "POST")) {
